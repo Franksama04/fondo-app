@@ -48,6 +48,6 @@ async function run() {
 
 document.getElementById('testBtn').addEventListener('click', run);
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 run();
