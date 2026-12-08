@@ -1,0 +1,1 @@
+{"name":"fondo-app","private":true,"scripts":{"build":"node build.js","dev":"npx serve dist"},"type":"module","version":"0.1.0"}
