@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import Login from './Login.jsx';
+import Operations from './Operations.jsx';
 import Workers from './Workers.jsx';
+import { loadBalances } from './operations.js';
 import { clearSession, loadSession } from './session.js';
 
-function Welcome({ session, onLogout, onOpenWorkers }) {
+function Welcome({ session, onLogout, onOpenOperations, onOpenWorkers }) {
   return (
     <section className="card welcome" aria-labelledby="welcome-title">
       <p className="brand">FONDO</p>
@@ -12,7 +14,10 @@ function Welcome({ session, onLogout, onOpenWorkers }) {
         Teléfono: <strong>{session.phone}</strong>
       </p>
       <div className="welcome-actions">
-        <button className="btn" type="button" onClick={onOpenWorkers}>
+        <button className="btn" type="button" onClick={onOpenOperations}>
+          Operaciones
+        </button>
+        <button className="btn btn-secondary" type="button" onClick={onOpenWorkers}>
           Trabajadores
         </button>
         <button className="btn btn-secondary" type="button" onClick={onLogout}>
@@ -24,10 +29,15 @@ function Welcome({ session, onLogout, onOpenWorkers }) {
 }
 
 export default function App() {
-  const [session, setSession] = useState(() => loadSession());
+  const [session, setSession] = useState(() => {
+    const storedSession = loadSession();
+    if (storedSession) loadBalances();
+    return storedSession;
+  });
   const [view, setView] = useState('welcome');
 
   function handleLogin(nextSession) {
+    loadBalances();
     setSession(nextSession);
     setView('welcome');
   }
@@ -44,8 +54,15 @@ export default function App() {
         <Login onLogin={handleLogin} />
       ) : view === 'workers' ? (
         <Workers onBack={() => setView('welcome')} />
+      ) : view === 'operations' ? (
+        <Operations onBack={() => setView('welcome')} />
       ) : (
-        <Welcome session={session} onLogout={handleLogout} onOpenWorkers={() => setView('workers')} />
+        <Welcome
+          session={session}
+          onLogout={handleLogout}
+          onOpenOperations={() => setView('operations')}
+          onOpenWorkers={() => setView('workers')}
+        />
       )}
     </main>
   );
