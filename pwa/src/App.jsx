@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import Login from './Login.jsx';
 import Operations from './Operations.jsx';
+import Orders from './Orders.jsx';
 import Workers from './Workers.jsx';
 import { loadBalances } from './operations.js';
 import { clearSession, loadSession } from './session.js';
 
-function Welcome({ session, onLogout, onOpenOperations, onOpenWorkers }) {
+function Welcome({ session, onLogout, onOpenOperations, onOpenOrders, onOpenWorkers }) {
   return (
     <section className="card welcome" aria-labelledby="welcome-title">
       <p className="brand">FONDO</p>
@@ -16,6 +17,9 @@ function Welcome({ session, onLogout, onOpenOperations, onOpenWorkers }) {
       <div className="welcome-actions">
         <button className="btn" type="button" onClick={onOpenOperations}>
           Operaciones
+        </button>
+        <button className="btn btn-secondary" type="button" onClick={onOpenOrders}>
+          Órdenes
         </button>
         <button className="btn btn-secondary" type="button" onClick={onOpenWorkers}>
           Trabajadores
@@ -56,11 +60,14 @@ export default function App() {
         <Workers onBack={() => setView('welcome')} />
       ) : view === 'operations' ? (
         <Operations onBack={() => setView('welcome')} />
+      ) : view === 'orders' ? (
+        <Orders onBack={() => setView('welcome')} />
       ) : (
         <Welcome
           session={session}
           onLogout={handleLogout}
           onOpenOperations={() => setView('operations')}
+          onOpenOrders={() => setView('orders')}
           onOpenWorkers={() => setView('workers')}
         />
       )}
