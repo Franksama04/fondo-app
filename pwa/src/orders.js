@@ -1,4 +1,5 @@
 import { loadBalances, parseUsdToCents } from './operations.js';
+import { enqueueOrder } from './syncQueue.js';
 import { loadWorkers } from './workers.js';
 
 const ORDERS_KEY = 'fondo.orders.v1';
@@ -276,6 +277,9 @@ export function createOrder({
   const nextOrders = [...orders, order];
 
   commit([[ORDERS_KEY, nextOrders]]);
+
+  // La orden ya quedó guardada; se registra como pendiente de sincronizar.
+  enqueueOrder(order);
 
   return { order, orders: nextOrders };
 }

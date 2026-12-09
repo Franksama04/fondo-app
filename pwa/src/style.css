@@ -670,6 +670,144 @@ body {
   flex: 1 1 140px;
 }
 
+.app > .card.sync {
+  max-width: 560px;
+}
+
+.sync-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sync-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.sync-count {
+  display: grid;
+  gap: 4px;
+  padding: 14px;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-radius: 14px;
+}
+
+.sync-count-pending {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.sync-count-label {
+  color: #6b7280;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sync-count-value {
+  color: #4c1d95;
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-button {
+  margin-top: 18px;
+}
+
+.sync-list {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid #e9e3f7;
+}
+
+.sync-list h2 {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+}
+
+.sync-list ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sync-item {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  background: #fcfbff;
+  border: 1px solid #ece7f8;
+  border-radius: 12px;
+}
+
+.sync-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sync-item-type {
+  font-weight: 700;
+}
+
+.sync-status {
+  display: inline-block;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.sync-status-pendiente {
+  color: #92400e;
+  background: #fef3c7;
+  border-color: #fde68a;
+}
+
+.sync-status-sincronizado {
+  color: #166534;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.sync-status-error {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.sync-item-detail {
+  overflow-wrap: anywhere;
+}
+
+.sync-item-meta {
+  color: #6b7280;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-item-error {
+  padding: 7px 9px;
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 480px) {
   .order-details,
   .order-actions {
