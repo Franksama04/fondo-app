@@ -28,7 +28,7 @@ jobs:
       - name: Instalar OpenCode CLI
         run: npm install -g @opencode/cli@latest
 
-      - name: Ejecutar OpenCode (Fase 5: sincronización)
+      - name: "Ejecutar OpenCode (Fase 5: sincronización)"
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
