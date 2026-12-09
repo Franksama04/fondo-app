@@ -1,0 +1,19 @@
+{
+  "name": "FONDO",
+  "short_name": "FONDO",
+  "description": "FONDO — Esqueleto de la PWA",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#faf7ff",
+  "theme_color": "#6d28d9",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
