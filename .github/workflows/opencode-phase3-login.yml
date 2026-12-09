@@ -1,0 +1,78 @@
+name: OpenCode — Fase 3 Login teléfono+PIN
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opencode-phase3-login
+  cancel-in-progress: false
+
+jobs:
+  opencode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Instalar OpenCode CLI
+        run: npm install -g @opencode/cli@latest
+      - name: Ejecutar OpenCode (Fase 3 login teléfono+PIN)
+        id: opencode
+        continue-on-error: true
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set +e
+          opencode run --standalone --auto -m opencode/deepseek-v4.1-flash-free "Trabajas en pwa/ del repo fondo-app, PWA FONDO. Tarea ÚNICA: añade la pantalla de login con teléfono + PIN, sin tocar nada fuera de pwa/.
+          - Pantalla Login en src/: campo teléfono (solo dígitos, 8 dígitos Cuba), campo PIN de 4 dígitos, botón Entrar, mensaje de error si falta algo.
+          - Guarda la sesión localmente (localStorage) solo con teléfono y un token local de prueba, NO guardes el PIN en texto plano.
+          - Flujo: si teléfono+PIN válidos, muestra pantalla \"Hola, bienvenido\" con el teléfono y botón Salir; si no, muestra error sin entrar.
+          - NO llames a Supabase, NO escribas claves, URLs, anon key ni service role key. NO crees trabajadores, NO IndexedDB todavía, NO toques docs/, supabase/, README.md ni package.json raíz.
+          - Verifica con npm install y npm run build dentro de pwa/ y corrige solo errores de compilación de pwa/." 2>&1 | tee /tmp/opencode.log
+          OPENCODE_EXIT=${PIPESTATUS[0]}
+          if grep -qiE 'FreeUsageLimitError|429' /tmp/opencode.log; then
+            echo "LIMIT_REACHED" > /tmp/opencode-result.txt
+            echo "::notice::Límite gratuito alcanzado (FreeUsageLimitError/429). Parada limpia sin reintentos."
+            exit 0
+          fi
+          if [ "$OPENCODE_EXIT" -ne 0 ]; then
+            echo "REAL_FAILURE" > /tmp/opencode-result.txt
+            echo "::error::OpenCode falló con código $OPENCODE_EXIT"
+            exit "$OPENCODE_EXIT"
+          fi
+          echo "SUCCESS" > /tmp/opencode-result.txt
+      - name: Puerta de salida - build en pwa/
+        if: steps.opencode.outcome == 'success'
+        run: |
+          if [ "$(cat /tmp/opencode-result.txt 2>/dev/null)" != "SUCCESS" ]; then
+            echo "::notice::Resultado OpenCode: $(cat /tmp/opencode-result.txt 2>/dev/null). No se publica nada."
+            exit 0
+          fi
+          cd pwa
+          npm install
+          npm run build
+          test -f dist/index.html
+          echo "Build OK y dist/index.html existe."
+      - name: Publicar rama phase3/login-telefono-pin
+        if: steps.opencode.outcome == 'success'
+        run: |
+          if [ "$(cat /tmp/opencode-result.txt 2>/dev/null)" != "SUCCESS" ]; then
+            echo "::notice::Resultado OpenCode: $(cat /tmp/opencode-result.txt 2>/dev/null). No se publica nada."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B phase3/login-telefono-pin
+          git add pwa/
+          if git diff --cached --quiet; then
+            echo "Sin cambios en pwa/, no hay nada que publicar."
+            exit 0
+          fi
+          git commit -m "Fase 3: login teléfono+PIN (solo UI local, sin Supabase)"
+          git push origin phase3/login-telefono-pin
+
