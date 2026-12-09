@@ -1,0 +1,72 @@
+name: "OpenCode — Fase 6 Arqueos"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opencode-phase6-arqueos
+  cancel-in-progress: false
+
+jobs:
+  opencode-phase6-arqueos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar OpenCode CLI
+        run: npm install -g @opencode/cli@latest
+
+      - name: "Ejecutar OpenCode (Fase 6: arqueos)"
+        id: opencode
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set -o pipefail
+          PROMPT=$(cat <<'EOF'
+          Trabajas en pwa/ del repo fondo-app, PWA FONDO. Tarea ÚNICA: añade arqueos y reportes, sin tocar nada fuera de pwa/.
+          - Pantalla Arqueos, visible tras entrar con login: botón "Cerrar caja" que el jefe aprieta CUANDO QUIERA, nunca automático ni obligatorio. Al cerrarla, la app muestra cuánto debería haber en USD y en CUP según operaciones y órdenes, el jefe escribe cuánto contó en efectivo físico, y queda registrado: fecha, jefe, esperado, contado, diferencia (falta/sobra), y nota. Un arqueo NO bloquea seguir operando.
+          - Los reportes se sacan POR EL PERIODO entre un cierre y otro, no por día fijo: total vendido, total entregado, órdenes entregadas / no se pudo / canceladas, y por trabajador.
+          - Guarda los arqueos SOLO en localStorage (clave fondo.arqueos.v1), saldos en centavos enteros.
+          - NO llames a Supabase, NO escribas claves, URLs, anon key ni service role key. NO toques docs/, supabase/, README.md ni package.json raíz. NO modifiques Login.jsx, session.js, Workers.jsx, workers.js, Operations.jsx, operations.js, Orders.jsx, orders.js, Sync.jsx, sync.js ni syncQueue.js salvo para enlazar Arqueos desde la pantalla de bienvenida y leer los saldos/historial.
+          - Verifica con npm install y npm run build dentro de pwa/ y corrige solo errores de compilación de pwa/. Haz pruebas: caja negra — cerrar caja con diferencia queda registrado, cerrar caja no bloquea operar después, reporte del periodo muestra los totales correctos. Caja blanca — revisa que un arqueo no se pueda cerrar dos veces con los mismos datos y que la diferencia se calcule en centavos enteros.
+          Después del build, puerta de salida: npm install + npm run build en pwa/, test dist/index.html. Solo entonces crea rama phase6/arqueos (idempotente), git add pwa/, commit "Fase 6: arqueos a demanda y reportes por periodo (sin Supabase)", push a esa rama, NUNCA a main, NO abras PR, NO mezcles.
+          EOF
+          )
+          echo "Comprobando límite gratuito de DeepSeek…"
+          opencode run --standalone --auto -m opencode/deepseek-v4.1-flash-free "$PROMPT" 2>&1 | tee opencode-phase6-arqueos.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          if grep -q 'FreeUsageLimitError' opencode-phase6-arqueos.log; then
+            echo "LIMIT_REACHED: límite gratuito alcanzado; no se sube nada."
+            echo "limit_reached=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "OpenCode falló con código $EXIT_CODE; no se sube nada."
+            exit "$EXIT_CODE"
+          fi
+
+      - name: Verificar build en pwa/
+        if: steps.opencode.outputs.limit_reached != 'true'
+        run: cd pwa && npm install && npm run build && test -f dist/index.html
+
+      - name: Subir cambios a la rama phase6/arqueos
+        if: steps.opencode.outputs.limit_reached != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout phase6/arqueos 2>/dev/null || git checkout -b phase6/arqueos
+          git add pwa/
+          git commit -m "Fase 6: arqueos a demanda y reportes por periodo (sin Supabase)" || echo "Nothing to commit"
+          git push origin phase6/arqueos --force-with-lease
