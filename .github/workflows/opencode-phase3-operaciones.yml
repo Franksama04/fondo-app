@@ -1,0 +1,80 @@
+name: "OpenCode — Fase 3 Operaciones offline"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opencode-phase3-operaciones
+  cancel-in-progress: false
+
+jobs:
+  opencode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install OpenCode CLI
+        run: npm install -g @opencode/cli@latest
+
+      - name: Run OpenCode (Fase 3 — operaciones offline)
+        id: opencode
+        env:
+          OPENCODE_MODEL: opencode/deepseek-v4.1-flash-free
+        run: |
+          set +e
+          opencode run --standalone --auto -m "$OPENCODE_MODEL" <<'EOF' > opencode.log 2>&1
+          Trabajas en pwa/ del repo fondo-app, PWA FONDO. Tarea ÚNICA: añade el primer flujo vertical offline — operación de compra/venta de divisas y saldo — sin tocar nada fuera de pwa/.
+          - Pantalla Operaciones, visible tras entrar con login: formulario con tipo (comprar USD / vender USD), monto en USD, tasa de ejemplo fija 950 compra / 980 venta (muestra claro que es tasa de EJEMPLO, no real), y botón Registrar operación.
+          - Al registrar: calcula el monto en CUP (monto USD x tasa), resta/suma al saldo local, guarda la operación en localStorage (clave fondo.operations.v1) y muestra el saldo actualizado por moneda (USD y CUP) y el historial de operaciones.
+          - Saldos iniciales locales: USD 1000, CUP 0, solo de ejemplo, guardados en localStorage fondo.balances.v1. Una venta de 100 USD a 980 debe dejar USD 900 y CUP 98000.
+          - Validaciones: monto mayor que 0, no vender más USD de los que hay, error claro en pantalla.
+          - NO llames a Supabase, NO escribas claves, URLs, anon key ni service role key. NO toques docs/, supabase/, README.md ni package.json raíz. NO modifiques Login.jsx, session.js, Workers.jsx ni workers.js salvo para enlazar Operaciones desde la pantalla de bienvenida.
+          - Verifica con npm install y npm run build dentro de pwa/ y corrige solo errores de compilación de pwa/. Haz pruebas: caja negra — venta 100 USD deja USD 900 / CUP 98000, compra 50 USD a 950 deja USD 950 / CUP -47500? NO, corrige: compra 50 USD debe restar CUP 47500 del saldo CUP, si no hay suficiente CUP da error; venta sin saldo suficiente da error. Caja blanca — revisa que los saldos se guardan en centavos (enteros) y que ninguna operación queda sin registrar en el historial.
+          EOF
+          STATUS=$?
+          cat opencode.log
+          if grep -Eq 'FreeUsageLimitError|429' opencode.log; then
+            echo "LIMIT_REACHED=true" >> "$GITHUB_OUTPUT"
+            echo "Límite gratuito alcanzado; se detiene sin reintentos."
+            exit 0
+          fi
+          if [ "$STATUS" -ne 0 ]; then
+            echo "OpenCode falló con código $STATUS; no se sube nada."
+            exit "$STATUS"
+          fi
+          echo "LIMIT_REACHED=false" >> "$GITHUB_OUTPUT"
+
+      - name: Verificar build de pwa
+        if: steps.opencode.outputs.LIMIT_REACHED != 'true'
+        run: |
+          cd pwa
+          npm install
+          npm run build
+          test -f dist/index.html
+
+      - name: Publicar rama phase3/operaciones-offline
+        if: steps.opencode.outputs.LIMIT_REACHED != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b phase3/operaciones-offline
+          git add pwa/
+          if git diff --cached --quiet; then
+            echo "Sin cambios en pwa/; no se crea commit."
+            exit 1
+          fi
+          git commit -m "Fase 3: operaciones offline compra/venta y saldo (sin Supabase)"
+          git push origin phase3/operaciones-offline
