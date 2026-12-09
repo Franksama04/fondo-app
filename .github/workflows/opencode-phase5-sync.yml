@@ -44,7 +44,7 @@ jobs:
           EOF
           )
           echo "Comprobando límite gratuito de DeepSeek…"
-          opencode run --standalone --auto -m opencode/deepseek-v4.1-flash-free --prompt "$PROMPT" 2>&1 | tee opencode-phase5-sync.log
+          opencode run --standalone --auto -m opencode/deepseek-v4.1-flash-free "$PROMPT" 2>&1 | tee opencode-phase5-sync.log
           EXIT_CODE=${PIPESTATUS[0]}
           if grep -qiE 'FreeUsageLimitError|free usage limit|429' opencode-phase5-sync.log; then
             echo "LIMIT_REACHED: límite gratuito alcanzado; no se sube nada."
