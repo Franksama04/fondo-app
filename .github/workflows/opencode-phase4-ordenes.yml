@@ -1,0 +1,72 @@
+name: "OpenCode — Fase 4 Órdenes"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opencode-phase4-ordenes
+  cancel-in-progress: false
+
+jobs:
+  opencode-phase4-ordenes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install OpenCode CLI
+        run: npm install -g @opencode/cli@latest
+      - name: Run OpenCode (Fase 4 — órdenes de remesa)
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set -o pipefail
+          PROMPT=$(cat <<'EOF'
+          Trabajas en pwa/ del repo fondo-app, PWA FONDO. Tarea ÚNICA: añade las órdenes de remesa, sin tocar nada fuera de pwa/.
+          Reglas de órdenes aprobadas por Frank, sin excepción:
+          1. El dinero sale del fondo del trabajador asignado; si no tiene suficiente, se bloquea con "Solicitar fondo".
+          2. Sin comisiones, nunca.
+          3. La entrega se confirma solo con confirmación y resumen, sin foto ni firma.
+          4. Solo el jefe puede cancelar una orden mientras está pendiente.
+          5. "No se pudo" con motivo: la orden falla, no se mueve dinero.
+          - Pantalla Órdenes, visible tras entrar con login: formulario crear orden (trabajador de la lista local, beneficiario, teléfono, dirección, moneda USD/CUP, monto, nota), y lista de órdenes como tarjetas con estado pendiente / entregada / no se pudo / cancelada.
+          - Acciones por tarjeta: Confirmar entrega (pide resumen corto), No se pudo (pide motivo), Cancelar (solo jefe, en esta rebanada el usuario que entró es el jefe).
+          - Al confirmar entrega: resta el monto del saldo local del trabajador y del saldo general, y guarda la orden entregada. Al fallar o cancelar: no se mueve dinero.
+          - Guarda las órdenes SOLO en localStorage (clave fondo.orders.v1), saldos en centavos enteros.
+          - NO llames a Supabase, NO escribas claves, URLs, anon key ni service role key. NO toques docs/, supabase/, README.md ni package.json raíz. NO modifiques Login.jsx, session.js, Workers.jsx, workers.js, Operations.jsx ni operations.js salvo para enlazar Órdenes desde la pantalla de bienvenida.
+          - Verifica con npm install y npm run build dentro de pwa/ y corrige solo errores de compilación de pwa/. Haz pruebas: caja negra — crear orden, confirmar entrega mueve el saldo, "No se pudo" no mueve dinero, cancelar no mueve dinero, crear orden sin saldo suficiente se bloquea con "Solicitar fondo". Caja blanca — revisa que ninguna orden entregada quede sin historial y que el dinero no se mueva dos veces.
+          Después del build, puerta de salida: npm install + npm run build en pwa/, test dist/index.html. Solo entonces crea rama phase4/ordenes, git add pwa/, commit "Fase 4: órdenes de remesa local (sin Supabase)", push a esa rama, NUNCA a main, NO abras PR, NO mezcles.
+          EOF
+          )
+          opencode run --standalone --auto -m opencode/deepseek-v4.1-flash-free "$PROMPT" 2>&1 | tee opencode-phase4-ordenes.log
+          OPENCODE_EXIT=${PIPESTATUS[0]}
+          if grep -qE "FreeUsageLimitError|429" opencode-phase4-ordenes.log; then
+            echo "LIMIT_REACHED: free usage limit reached (FreeUsageLimitError / 429). Stopping cleanly without retry and without pushing anything."
+            exit 0
+          fi
+          if [ "$OPENCODE_EXIT" -ne 0 ]; then
+            echo "OpenCode failed with exit code $OPENCODE_EXIT. Failing the run without pushing anything."
+            exit "$OPENCODE_EXIT"
+          fi
+          echo "OpenCode finished successfully."
+      - name: Verify build and dist entry point
+        run: |
+          cd pwa
+          npm install
+          npm run build
+          test -f dist/index.html
+      - name: Push branch phase4/ordenes (only after successful build)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b phase4/ordenes
+          git add pwa/
+          git commit -m "Fase 4: órdenes de remesa local (sin Supabase)" || echo "Nothing to commit"
+          git push origin phase4/ordenes --force-with-lease
