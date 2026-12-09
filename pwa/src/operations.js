@@ -1,3 +1,5 @@
+import { enqueueOperation } from './syncQueue.js';
+
 const BALANCES_KEY = 'fondo.balances.v1';
 const OPERATIONS_KEY = 'fondo.operations.v1';
 
@@ -201,6 +203,9 @@ export function recordOperation({ type, amount }) {
     restoreItem(OPERATIONS_KEY, previousOperations);
     throw new OperationError('No se pudo guardar la operación en este dispositivo.');
   }
+
+  // La operación ya quedó guardada; se registra como pendiente de sincronizar.
+  enqueueOperation(operation);
 
   return {
     operation,

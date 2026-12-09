@@ -3,10 +3,18 @@ import Login from './Login.jsx';
 import Operations from './Operations.jsx';
 import Orders from './Orders.jsx';
 import Workers from './Workers.jsx';
+import Sync from './Sync.jsx';
 import { loadBalances } from './operations.js';
 import { clearSession, loadSession } from './session.js';
 
-function Welcome({ session, onLogout, onOpenOperations, onOpenOrders, onOpenWorkers }) {
+function Welcome({
+  session,
+  onLogout,
+  onOpenOperations,
+  onOpenOrders,
+  onOpenWorkers,
+  onOpenSync,
+}) {
   return (
     <section className="card welcome" aria-labelledby="welcome-title">
       <p className="brand">FONDO</p>
@@ -23,6 +31,9 @@ function Welcome({ session, onLogout, onOpenOperations, onOpenOrders, onOpenWork
         </button>
         <button className="btn btn-secondary" type="button" onClick={onOpenWorkers}>
           Trabajadores
+        </button>
+        <button className="btn btn-secondary" type="button" onClick={onOpenSync}>
+          Sincronización
         </button>
         <button className="btn btn-secondary" type="button" onClick={onLogout}>
           Salir
@@ -62,6 +73,8 @@ export default function App() {
         <Operations onBack={() => setView('welcome')} />
       ) : view === 'orders' ? (
         <Orders onBack={() => setView('welcome')} />
+      ) : view === 'sync' ? (
+        <Sync onBack={() => setView('welcome')} />
       ) : (
         <Welcome
           session={session}
@@ -69,6 +82,7 @@ export default function App() {
           onOpenOperations={() => setView('operations')}
           onOpenOrders={() => setView('orders')}
           onOpenWorkers={() => setView('workers')}
+          onOpenSync={() => setView('sync')}
         />
       )}
     </main>

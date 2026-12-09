@@ -1,0 +1,157 @@
+import { useState } from 'react';
+import { loadSyncQueue, countPendingItems } from './syncQueue.js';
+import { syncPendingItems } from './sync.js';
+
+const TYPE_LABELS = {
+  operacion: 'Operación',
+  orden: 'Orden',
+};
+
+const STATUS_LABELS = {
+  pendiente: 'Pendiente',
+  sincronizado: 'Sincronizado',
+  error: 'Error',
+};
+
+const numberFormatter = new Intl.NumberFormat('es-ES', {
+  useGrouping: false,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function formatCents(cents) {
+  return numberFormatter.format(cents / 100);
+}
+
+function formatDate(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('es-ES');
+}
+
+function describeItem(item) {
+  const data = item.data || {};
+
+  if (item.type === 'operacion') {
+    const operationLabel = data.type === 'buy' ? 'Compra' : 'Venta';
+    return `${operationLabel} ${formatCents(data.usdCents ?? 0)} USD · ${data.rate ?? '—'} CUP/USD`;
+  }
+
+  if (item.type === 'orden') {
+    return `${data.beneficiary || 'Sin beneficiario'} · ${data.currency || '—'} ${formatCents(
+      data.amountCents ?? 0,
+    )}`;
+  }
+
+  return 'Registro local';
+}
+
+export default function Sync({ onBack }) {
+  const [queue, setQueue] = useState(() => loadSyncQueue());
+  const [message, setMessage] = useState('');
+  const [syncing, setSyncing] = useState(false);
+
+  const pendingCount = countPendingItems(queue);
+  const syncedCount = queue.filter((item) => item.status === 'sincronizado').length;
+  const errorCount = queue.filter((item) => item.status === 'error' || item.error).length;
+
+  async function handleSync() {
+    setSyncing(true);
+    setMessage('');
+
+    try {
+      const result = await syncPendingItems();
+      setQueue(result.queue);
+      setMessage(result.message);
+    } catch {
+      // Ante un fallo inesperado se recarga la cola: nunca se borra desde la UI.
+      setQueue(loadSyncQueue());
+      setMessage('No se pudo sincronizar. Los pendientes siguen guardados.');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  const visibleQueue = [...queue].reverse();
+
+  return (
+    <section className="card sync" aria-labelledby="sync-title">
+      <div className="sync-header">
+        <div>
+          <p className="brand">FONDO</p>
+          <h1 id="sync-title">Sincronización</h1>
+          <p className="hint">
+            Operaciones y órdenes guardadas en este dispositivo para enviar cuando haya conexión.
+          </p>
+        </div>
+        <button className="btn btn-secondary btn-small" type="button" onClick={onBack}>
+          Volver
+        </button>
+      </div>
+
+      <section className="sync-summary" aria-label="Resumen de la cola">
+        <div className="sync-count sync-count-pending">
+          <span className="sync-count-label">Pendientes</span>
+          <strong className="sync-count-value">{pendingCount}</strong>
+        </div>
+        <div className="sync-count">
+          <span className="sync-count-label">Sincronizados</span>
+          <strong className="sync-count-value">{syncedCount}</strong>
+        </div>
+        <div className="sync-count">
+          <span className="sync-count-label">Con error</span>
+          <strong className="sync-count-value">{errorCount}</strong>
+        </div>
+      </section>
+
+      <button
+        className="btn sync-button"
+        type="button"
+        onClick={handleSync}
+        disabled={syncing}
+      >
+        {syncing ? 'Sincronizando…' : 'Sincronizar ahora'}
+      </button>
+
+      {message && (
+        <p
+          className={message.startsWith('Sin conexión') ? 'form-error feedback' : 'form-success feedback'}
+          role="status"
+          aria-live="polite"
+        >
+          {message}
+        </p>
+      )}
+
+      <section className="sync-list" aria-labelledby="sync-list-title">
+        <h2 id="sync-list-title">Cola de pendientes</h2>
+
+        {visibleQueue.length === 0 ? (
+          <p className="hint">No hay operaciones ni órdenes en la cola.</p>
+        ) : (
+          <ul>
+            {visibleQueue.map((item) => (
+              <li className="sync-item" key={item.id}>
+                <div className="sync-item-top">
+                  <span className="sync-item-type">{TYPE_LABELS[item.type] || item.type}</span>
+                  <span className={`sync-status sync-status-${item.status}`}>
+                    {STATUS_LABELS[item.status] || item.status}
+                  </span>
+                </div>
+                <p className="sync-item-detail">{describeItem(item)}</p>
+                <p className="sync-item-meta">
+                  Creado: {formatDate(item.createdAt)} · Intentos: {item.attempts}
+                  {item.syncedAt ? ` · Sincronizado: ${formatDate(item.syncedAt)}` : ''}
+                </p>
+                {item.error && (
+                  <p className="sync-item-error" role="alert">
+                    {item.error}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </section>
+  );
+}
