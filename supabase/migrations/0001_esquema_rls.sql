@@ -174,6 +174,7 @@ create table if not exists public.operaciones (
   trabajador_id uuid references public.perfiles(id) on delete restrict,
   moneda_id uuid not null references public.monedas(id) on delete restrict,
   monto bigint not null check (monto > 0),
+  signo smallint not null default 1 check (signo in (-1, 1)),
   tasa_id uuid references public.tasas_cambio(id) on delete restrict,
   tasa_valor numeric(18,6) check (tasa_valor is null or tasa_valor > 0),
   total_cup bigint check (total_cup is null or total_cup > 0),
