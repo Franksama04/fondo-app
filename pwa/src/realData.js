@@ -1,0 +1,46 @@
+import { supabase } from './supabase.js';
+
+export async function fetchBalances() {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+
+  const { data, error } = await supabase
+    .from('v_saldos_cuenta')
+    .select('cuenta_id, org_id, tipo, trabajador_id, moneda_codigo, nombre, saldo')
+    .order('tipo', { ascending: true })
+    .order('moneda_codigo', { ascending: true });
+
+  if (error) throw new Error(error.message || 'No se pudieron leer los saldos.');
+  return Array.isArray(data) ? data : [];
+}
+
+export async function fetchActiveRates() {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+
+  const { data, error } = await supabase
+    .from('tasas_cambio')
+    .select('moneda_id, tasa_compra, tasa_venta, monedas(codigo, nombre)')
+    .is('vigente_hasta', null)
+    .order('moneda_id', { ascending: true });
+
+  if (error) throw new Error(error.message || 'No se pudo leer la tasa vigente.');
+  return Array.isArray(data) ? data : [];
+}
+
+export async function fetchWorkerOrders(userId) {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+
+  let query = supabase
+    .from('ordenes')
+    .select(
+      'id, codigo, beneficiario_nombre, beneficiario_telefono, monto, estado, creada_en, moneda_id, monedas(codigo)',
+    )
+    .order('creada_en', { ascending: false })
+    .limit(20);
+
+  if (userId) query = query.eq('trabajador_id', userId);
+
+  const { data, error } = await query;
+
+  if (error) throw new Error(error.message || 'No se pudieron leer tus órdenes.');
+  return Array.isArray(data) ? data : [];
+}
