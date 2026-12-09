@@ -1,1 +1,19 @@
-{"background_color":"#faf7ff","description":"Prueba hello world: ¿la PWA funciona sin VPN desde Cuba?","display":"standalone","icons":[{"sizes":"192x192","src":"./icon-192.png","type":"image/png"},{"sizes":"512x512","src":"./icon-512.png","type":"image/png"}],"name":"Fondo","short_name":"Fondo","start_url":"./","theme_color":"#6d28d9"}
+{
+  "name": "FONDO",
+  "short_name": "FONDO",
+  "description": "FONDO — PWA real de remesas",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#faf7ff",
+  "theme_color": "#6d28d9",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
