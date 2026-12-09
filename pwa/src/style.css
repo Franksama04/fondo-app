@@ -28,3 +28,128 @@ body {
   margin: 0;
   line-height: 1.5;
 }
+
+.app > .card {
+  max-width: 420px;
+  margin: 0 auto;
+}
+
+.card {
+  background: #ffffff;
+  border: 1px solid #e9e3f7;
+  border-radius: 18px;
+  padding: 24px 20px;
+  box-shadow: 0 16px 40px rgba(76, 29, 149, 0.08);
+}
+
+.brand {
+  margin-bottom: 6px;
+  color: #6d28d9;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.card h1 {
+  margin: 0 0 8px;
+  font-size: 1.75rem;
+}
+
+.hint {
+  color: #6b7280;
+  font-size: 0.95rem;
+}
+
+.login-form {
+  display: grid;
+  gap: 16px;
+  margin-top: 22px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+
+.field label {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.field input {
+  width: 100%;
+  padding: 12px 14px;
+  color: #1f2937;
+  background: #fcfbff;
+  border: 1px solid #d8cdec;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.field input:focus {
+  border-color: #6d28d9;
+  outline: 3px solid rgba(109, 40, 217, 0.18);
+}
+
+.field small {
+  color: #6b7280;
+  font-size: 0.8rem;
+}
+
+.form-error {
+  padding: 10px 12px;
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  font-size: 0.95rem;
+}
+
+.btn {
+  width: 100%;
+  padding: 13px 18px;
+  color: #ffffff;
+  background: #6d28d9;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: #5b21b6;
+}
+
+.btn:focus-visible {
+  outline: 3px solid rgba(109, 40, 217, 0.35);
+  outline-offset: 2px;
+}
+
+.btn-secondary {
+  color: #6d28d9;
+  background: #ffffff;
+  border-color: #c4b5fd;
+}
+
+.btn-secondary:hover {
+  background: #f5f3ff;
+}
+
+.welcome {
+  text-align: center;
+}
+
+.app .welcome-phone {
+  margin: 10px 0 24px;
+  font-size: 1.05rem;
+}
+
+.welcome-phone strong {
+  color: #6d28d9;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
