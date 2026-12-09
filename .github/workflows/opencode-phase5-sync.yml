@@ -1,0 +1,68 @@
+name: "OpenCode — Fase 5 Sincronización"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opencode-phase5-sync
+  cancel-in-progress: false
+
+jobs:
+  opencode-phase5-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar OpenCode CLI
+        run: npm install -g @opencode/cli@latest
+
+      - name: Ejecutar OpenCode (Fase 5: sincronización)
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set -o pipefail
+          PROMPT=$(cat <<'EOF'
+          Trabajas en pwa/ del repo fondo-app, PWA FONDO. Tarea ÚNICA: añade la sincronización offline — cola de pendientes y botón Sincronizar — sin tocar nada fuera de pwa/.
+          - Cada operación y cada orden creada offline ya queda en localStorage; añade una cola de pendientes (clave fondo.syncQueue.v1) con id único por ítem, tipo (operacion/orden), datos y estado pendiente / sincronizado / error.
+          - Pantalla Sincronización, visible tras entrar con login: muestra cuántos pendientes hay, lista de pendientes, botón "Sincronizar ahora" y estado de cada ítem.
+          - Lógica de sincronización: lee VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY SOLO de variables de entorno (import.meta.env), NUNCA escribas ninguna URL ni clave en el código. Si no hay variables, el botón muestra "Sin conexión a Supabase: queda pendiente, nada se pierde" y NO borra la cola. Si hay variables, intenta enviar cada ítem una sola vez (idempotencia por id único), marca sincronizado solo si responde bien, y si falla lo deja pendiente con el error.
+          - NO escribas claves, URLs, anon key ni service role key en ningún archivo. NO toques docs/, supabase/, README.md ni package.json raíz. NO modifiques Login.jsx, session.js, Workers.jsx, workers.js, Operations.jsx, operations.js, Orders.jsx ni orders.js salvo para enlazar Sincronización desde la pantalla de bienvenida y para registrar pendientes en la cola.
+          - Verifica con npm install y npm run build dentro de pwa/ y corrige solo errores de compilación de pwa/. Haz pruebas: caja negra — crear operación offline queda en cola pendiente, pulsar Sincronizar sin Supabase la deja pendiente sin borrarla, reintentar no duplica. Caja blanca — revisa que ningún ítem sincronizado se vuelve a enviar y que la cola sobrevive a recargar la página.
+          Después del build, puerta de salida: npm install + npm run build en pwa/, test dist/index.html. Solo entonces crea rama phase5/sincronizacion (idempotente), git add pwa/, commit "Fase 5: sincronización offline con cola de pendientes (sin claves)", push a esa rama, NUNCA a main, NO abras PR, NO mezcles.
+          EOF
+          )
+          echo "Comprobando límite gratuito de DeepSeek…"
+          opencode run --standalone --auto -m opencode/deepseek-v4.1-flash-free --prompt "$PROMPT" 2>&1 | tee opencode-phase5-sync.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          if grep -qiE 'FreeUsageLimitError|free usage limit|429' opencode-phase5-sync.log; then
+            echo "LIMIT_REACHED: límite gratuito alcanzado; no se sube nada."
+            exit 0
+          fi
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "OpenCode falló con código $EXIT_CODE; no se sube nada."
+            exit "$EXIT_CODE"
+          fi
+
+      - name: Verificar build en pwa/
+        run: cd pwa && npm install && npm run build && test -f dist/index.html
+
+      - name: Subir cambios a la rama phase5/sincronizacion
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout phase5/sincronizacion 2>/dev/null || git checkout -b phase5/sincronizacion
+          git add pwa/
+          git commit -m "Fase 5: sincronización offline con cola de pendientes (sin claves)" || echo "Nothing to commit"
+          git push origin phase5/sincronizacion --force-with-lease
