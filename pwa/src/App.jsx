@@ -4,6 +4,7 @@ import Operations from './Operations.jsx';
 import Orders from './Orders.jsx';
 import Workers from './Workers.jsx';
 import Sync from './Sync.jsx';
+import Arqueos from './Arqueos.jsx';
 import { loadBalances } from './operations.js';
 import { clearSession, loadSession } from './session.js';
 
@@ -14,6 +15,7 @@ function Welcome({
   onOpenOrders,
   onOpenWorkers,
   onOpenSync,
+  onOpenArqueos,
 }) {
   return (
     <section className="card welcome" aria-labelledby="welcome-title">
@@ -31,6 +33,9 @@ function Welcome({
         </button>
         <button className="btn btn-secondary" type="button" onClick={onOpenWorkers}>
           Trabajadores
+        </button>
+        <button className="btn btn-secondary" type="button" onClick={onOpenArqueos}>
+          Arqueos
         </button>
         <button className="btn btn-secondary" type="button" onClick={onOpenSync}>
           Sincronización
@@ -75,6 +80,8 @@ export default function App() {
         <Orders onBack={() => setView('welcome')} />
       ) : view === 'sync' ? (
         <Sync onBack={() => setView('welcome')} />
+      ) : view === 'arqueos' ? (
+        <Arqueos session={session} onBack={() => setView('welcome')} />
       ) : (
         <Welcome
           session={session}
@@ -83,6 +90,7 @@ export default function App() {
           onOpenOrders={() => setView('orders')}
           onOpenWorkers={() => setView('workers')}
           onOpenSync={() => setView('sync')}
+          onOpenArqueos={() => setView('arqueos')}
         />
       )}
     </main>
