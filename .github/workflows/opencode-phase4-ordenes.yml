@@ -66,7 +66,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -b phase4/ordenes
+          git checkout phase4/ordenes 2>/dev/null || git checkout -b phase4/ordenes
           git add pwa/
           git commit -m "Fase 4: órdenes de remesa local (sin Supabase)" || echo "Nothing to commit"
           git push origin phase4/ordenes --force-with-lease
