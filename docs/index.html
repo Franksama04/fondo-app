@@ -1,55 +1,17 @@
 <!doctype html>
 <html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Fondo — Prueba sin VPN</title>
-<meta name="theme-color" content="#6d28d9">
-<link rel="manifest" href="./manifest.webmanifest">
-<link rel="apple-touch-icon" href="./icon-192.png">
-<style>
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#faf7ff;color:#1f2937}
-main{max-width:640px;margin:0 auto;padding:24px 16px 48px}
-h1{font-size:28px;margin:8px 0 4px}
-p{line-height:1.5}
-.card{background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:16px;margin:14px 0}
-.ok{color:#047857;font-weight:700}
-.bad{color:#b91c1c;font-weight:700}
-.warn{color:#b45309;font-weight:700}
-button{background:#6d28d9;color:#fff;border:0;border-radius:12px;padding:12px 18px;font-size:16px;cursor:pointer}
-code{word-break:break-all;background:#f3f4f6;padding:2px 6px;border-radius:6px}
-small{color:#6b7280}
-</style>
-</head>
-<body>
-<main>
-<h1>Hola, Fondo 👋</h1>
-<p>Esta es la prueba <b>hello world</b> de la PWA. No crea tablas, no cambia Auth y no toca el plan de Supabase. Solo comprueba si el teléfono llega a Supabase sin VPN.</p>
-<div class="card">
-<h2>¿La puedo usar sin VPN?</h2>
-<p id="verdict">Probando…</p>
-<button id="testBtn" type="button">Probar de nuevo</button>
-<p><small>Fecha/hora de la prueba: <span id="when">—</span></small></p>
-</div>
-<div class="card">
-<h2>Internet del teléfono</h2>
-<p>En línea: <b id="online">—</b></p>
-<p>Tipo de conexión: <b id="conn">—</b></p>
-<p><small>Si dice “sin conexión”, enciende los datos de ETECSA o el Wi-Fi. Sin internet no se puede probar nada.</small></p>
-</div>
-<div class="card">
-<h2>Supabase</h2>
-<p>URL: <code>https://uxusqeyfhsxjlqikndgl.supabase.co</code></p>
-<p>Auth health: <b id="auth">—</b></p>
-<p>REST: <b id="rest">—</b></p>
-</div>
-<div class="card">
-<h2>Cloudflare Pages</h2>
-<p>Esta página ya está servida por Cloudflare, así que si la estás viendo, Cloudflare sí llega sin VPN desde Cuba.</p>
-<p>Estado de esta página: <b id="pages" class="ok">Cargó sin VPN — estás viéndola ahora</b></p>
-</div>
-<p><small>Proyecto: fondo-prod (US East) · Repo: Franksama04/fondo-app · Hecho por Kakashi sensei, 8 dic 2026</small></p>
-</main>
-<script src="./app.js"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#6d28d9" />
+    <meta name="description" content="FONDO — PWA real de remesas" />
+    <link rel="icon" type="image/svg+xml" href="/fondo-app/icon.svg" />
+    <link rel="manifest" href="/fondo-app/manifest.webmanifest" />
+    <title>FONDO — PWA real de remesas</title>
+    <script type="module" crossorigin src="/fondo-app/assets/app.js"></script>
+    <link rel="stylesheet" crossorigin href="/fondo-app/assets/index.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
 </html>

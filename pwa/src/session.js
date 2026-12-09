@@ -1,4 +1,5 @@
 const SESSION_KEY = 'fondo.session.v1';
+const REAL_SESSION_KEY = 'fondo.realSession.v1';
 
 function createLocalToken() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -43,6 +44,67 @@ export function createSession(phone) {
   return session;
 }
 
+function isRealSession(data) {
+  return (
+    data &&
+    data.kind === 'real' &&
+    (data.role === 'jefe' || data.role === 'trabajador') &&
+    typeof data.userId === 'string' &&
+    data.userId !== '' &&
+    typeof data.orgId === 'string' &&
+    data.orgId !== '' &&
+    typeof data.nombre === 'string' &&
+    data.nombre !== '' &&
+    typeof data.email === 'string' &&
+    typeof data.phone === 'string' &&
+    (data.role !== 'trabajador' || /^\d{8}$/.test(data.phone))
+  );
+}
+
+export function loadRealSession() {
+  try {
+    const raw = localStorage.getItem(REAL_SESSION_KEY);
+    if (!raw) return null;
+
+    const data = JSON.parse(raw);
+    if (!isRealSession(data)) return null;
+
+    // Solo se guardan datos de presentación. Ni el PIN ni la contraseña se
+    // almacenan aquí; la sesión de Supabase la gestiona su propio cliente.
+    return {
+      kind: 'real',
+      role: data.role,
+      userId: data.userId,
+      orgId: data.orgId,
+      nombre: data.nombre,
+      email: data.email,
+      phone: data.phone,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function createRealSession(session) {
+  const stored = {
+    kind: 'real',
+    role: session.role,
+    userId: session.userId,
+    orgId: session.orgId,
+    nombre: session.nombre,
+    email: session.email,
+    phone: session.phone,
+  };
+
+  localStorage.setItem(REAL_SESSION_KEY, JSON.stringify(stored));
+  return stored;
+}
+
+export function loadActiveSession() {
+  return loadRealSession() || loadSession();
+}
+
 export function clearSession() {
   localStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem(REAL_SESSION_KEY);
 }

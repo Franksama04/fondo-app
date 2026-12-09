@@ -1,12 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Login from './Login.jsx';
 import Operations from './Operations.jsx';
 import Orders from './Orders.jsx';
 import Workers from './Workers.jsx';
 import Sync from './Sync.jsx';
 import Arqueos from './Arqueos.jsx';
+import RealSummary from './RealSummary.jsx';
 import { loadBalances } from './operations.js';
-import { clearSession, loadSession } from './session.js';
+import {
+  clearSession,
+  createRealSession,
+  loadActiveSession,
+} from './session.js';
+import { signOutReal } from './auth.js';
+import { supabase } from './supabase.js';
 
 function Welcome({
   session,
@@ -17,13 +24,33 @@ function Welcome({
   onOpenSync,
   onOpenArqueos,
 }) {
+  const isReal = session.kind === 'real';
+
   return (
     <section className="card welcome" aria-labelledby="welcome-title">
       <p className="brand">FONDO</p>
-      <h1 id="welcome-title">Hola, bienvenido</h1>
-      <p className="welcome-phone">
-        Teléfono: <strong>{session.phone}</strong>
-      </p>
+      <h1 id="welcome-title">
+        {isReal ? `Hola, ${session.nombre}` : 'Hola, bienvenido'}
+      </h1>
+
+      {isReal ? (
+        session.role === 'jefe' ? (
+          <p className="welcome-phone">
+            Correo: <strong>{session.email}</strong>
+          </p>
+        ) : (
+          <p className="welcome-phone">
+            Teléfono: <strong>{session.phone}</strong>
+          </p>
+        )
+      ) : (
+        <p className="welcome-phone">
+          Teléfono: <strong>{session.phone}</strong>
+        </p>
+      )}
+
+      {isReal && <RealSummary session={session} />}
+
       <div className="welcome-actions">
         <button className="btn" type="button" onClick={onOpenOperations}>
           Operaciones
@@ -50,20 +77,49 @@ function Welcome({
 
 export default function App() {
   const [session, setSession] = useState(() => {
-    const storedSession = loadSession();
-    if (storedSession) loadBalances();
+    const storedSession = loadActiveSession();
+    if (storedSession && storedSession.kind !== 'real') loadBalances();
     return storedSession;
   });
   const [view, setView] = useState('welcome');
 
+  useEffect(() => {
+    if (!session || session.kind !== 'real' || !supabase) return undefined;
+
+    let active = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (active && !data?.session) {
+          clearSession();
+          setSession(null);
+          setView('welcome');
+        }
+      })
+      .catch(() => {
+        // Si no se puede verificar la sesión por red, se conserva la local.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
   function handleLogin(nextSession) {
-    loadBalances();
+    if (nextSession.kind === 'real') {
+      createRealSession(nextSession);
+    } else {
+      loadBalances();
+    }
+
     setSession(nextSession);
     setView('welcome');
   }
 
   function handleLogout() {
     clearSession();
+    signOutReal();
     setSession(null);
     setView('welcome');
   }
@@ -73,7 +129,7 @@ export default function App() {
       {!session ? (
         <Login onLogin={handleLogin} />
       ) : view === 'workers' ? (
-        <Workers onBack={() => setView('welcome')} />
+        <Workers session={session} onBack={() => setView('welcome')} />
       ) : view === 'operations' ? (
         <Operations onBack={() => setView('welcome')} />
       ) : view === 'orders' ? (

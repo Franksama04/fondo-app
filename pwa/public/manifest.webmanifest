@@ -1,7 +1,7 @@
 {
   "name": "FONDO",
   "short_name": "FONDO",
-  "description": "FONDO — Esqueleto de la PWA",
+  "description": "FONDO — PWA real de remesas",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
