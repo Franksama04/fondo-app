@@ -153,3 +153,122 @@ body {
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
 }
+
+.welcome-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.app > .card.workers {
+  max-width: 520px;
+}
+
+.workers-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.btn-small {
+  width: auto;
+  padding: 9px 14px;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.invite {
+  margin-top: 22px;
+  padding: 16px;
+  text-align: center;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-radius: 14px;
+}
+
+.app .invite p {
+  margin: 0;
+}
+
+.invite-title {
+  color: #6d28d9;
+  font-weight: 800;
+}
+
+.invite-worker {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 14px !important;
+}
+
+.invite-worker strong {
+  font-size: 1.1rem;
+}
+
+.invite-worker span {
+  color: #4b5563;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.invite-label {
+  color: #6b7280;
+  font-size: 0.85rem;
+}
+
+.invite-code {
+  margin: 6px 0 8px !important;
+  color: #4c1d95;
+  font-size: 1.9rem;
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+.invite-hint {
+  margin-bottom: 14px !important;
+  color: #6b7280;
+  font-size: 0.8rem;
+}
+
+.worker-list {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid #e9e3f7;
+}
+
+.worker-list h2 {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+}
+
+.worker-list ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.worker-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #fcfbff;
+  border: 1px solid #ece7f8;
+  border-radius: 10px;
+}
+
+.worker-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.worker-phone {
+  color: #6d28d9;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
