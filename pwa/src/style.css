@@ -272,3 +272,168 @@ body {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
 }
+
+.app > .card.operations {
+  max-width: 560px;
+}
+
+.operations-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.balances {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.balance {
+  display: grid;
+  gap: 4px;
+  padding: 14px;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-radius: 14px;
+}
+
+.balance-label {
+  color: #6b7280;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.balance-value {
+  color: #4c1d95;
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.balances-hint {
+  margin-top: 8px;
+  font-size: 0.8rem;
+}
+
+.rate-note {
+  margin-top: 18px !important;
+  padding: 12px 14px;
+  color: #4c1d95;
+  background: #fefce8;
+  border: 1px solid #fde68a;
+  border-radius: 12px;
+  font-size: 0.9rem;
+}
+
+.field select {
+  width: 100%;
+  padding: 12px 14px;
+  color: #1f2937;
+  background: #fcfbff;
+  border: 1px solid #d8cdec;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 1.05rem;
+}
+
+.field select:focus {
+  border-color: #6d28d9;
+  outline: 3px solid rgba(109, 40, 217, 0.18);
+}
+
+.operation-preview {
+  padding: 10px 12px;
+  color: #4c1d95;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-radius: 10px;
+  font-size: 0.95rem;
+}
+
+.operation-preview strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.form-success {
+  padding: 10px 12px;
+  color: #166534;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+  font-size: 0.95rem;
+}
+
+.operation-history {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid #e9e3f7;
+}
+
+.operation-history h2 {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+}
+
+.operation-history ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.operation-item {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  background: #fcfbff;
+  border: 1px solid #ece7f8;
+  border-radius: 10px;
+}
+
+.operation-main,
+.operation-detail {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.operation-type {
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.operation-type-buy {
+  color: #9a3412;
+}
+
+.operation-type-sell {
+  color: #166534;
+}
+
+.operation-amount,
+.operation-detail {
+  font-variant-numeric: tabular-nums;
+}
+
+.operation-amount {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.operation-detail {
+  color: #4b5563;
+  font-size: 0.85rem;
+}
+
+.operation-date {
+  color: #6b7280;
+  font-size: 0.75rem;
+}
+
