@@ -5,6 +5,7 @@ import Orders from './Orders.jsx';
 import Workers from './Workers.jsx';
 import Sync from './Sync.jsx';
 import Arqueos from './Arqueos.jsx';
+import Prueba from './Prueba.jsx';
 import RealSummary from './RealSummary.jsx';
 import CajaYTasas from './CajaYTasas.jsx';
 import ActivationGate from './ActivationGate.jsx';
@@ -26,6 +27,7 @@ function Welcome({
   onOpenSync,
   onOpenArqueos,
   onOpenCaja,
+  onOpenPrueba,
 }) {
   const isReal = session.kind === 'real';
   const isBoss = session.role === 'jefe';
@@ -90,10 +92,16 @@ function Welcome({
         <button className="btn btn-secondary" type="button" onClick={onOpenSync}>
           Sincronización
         </button>
+        <button className="btn btn-secondary" type="button" onClick={onOpenPrueba}>
+          Modo de prueba
+        </button>
         <button className="btn btn-secondary" type="button" onClick={onLogout}>
           Salir
         </button>
       </div>
+      <p className="hint">
+        Modo de prueba: practica todo con datos de mentira, sin tocar el dinero real.
+      </p>
     </section>
   );
 }
@@ -199,7 +207,9 @@ export default function App() {
       ) : view === 'caja' ? (
         <CajaYTasas onBack={() => setView('welcome')} />
       ) : view === 'orders' ? (
-        <Orders onBack={() => setView('welcome')} />
+        <Orders session={session} onBack={() => setView('welcome')} />
+      ) : view === 'prueba' ? (
+        <Prueba onBack={() => setView('welcome')} />
       ) : view === 'sync' ? (
         <Sync onBack={() => setView('welcome')} />
       ) : view === 'arqueos' ? (
@@ -216,6 +226,7 @@ export default function App() {
           onOpenSync={() => setView('sync')}
           onOpenArqueos={() => setView('arqueos')}
           onOpenCaja={() => setView('caja')}
+          onOpenPrueba={() => setView('prueba')}
         />
       )}
     </main>

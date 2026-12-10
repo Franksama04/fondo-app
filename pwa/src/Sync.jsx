@@ -4,7 +4,14 @@ import { syncPendingItems } from './sync.js';
 
 const TYPE_LABELS = {
   operacion: 'Operación',
-  orden: 'Orden',
+  orden: 'Orden (ejemplo local)',
+  orden_crear: 'Crear orden',
+  orden_confirmar: 'Confirmar entrega',
+  orden_fallida: 'No se pudo',
+  orden_cancelar: 'Cancelar orden',
+  solicitud_fondo: 'Solicitar fondo',
+  resolver_fondo: 'Resolver fondo',
+  arqueo: 'Cerrar caja (arqueo)',
 };
 
 const STATUS_LABELS = {
@@ -46,7 +53,29 @@ function describeItem(item) {
   if (item.type === 'orden') {
     return `${data.beneficiary || 'Sin beneficiario'} · ${data.currency || '—'} ${formatCents(
       data.amountCents ?? 0,
-    )}`;
+    )} · ejemplo local, no se envía a la nube`;
+  }
+
+  // Pendientes reales de órdenes y fondo: la etiqueta se guardó al crearlos.
+  if (
+    item.type === 'orden_crear' ||
+    item.type === 'orden_confirmar' ||
+    item.type === 'orden_fallida' ||
+    item.type === 'orden_cancelar' ||
+    item.type === 'solicitud_fondo' ||
+    item.type === 'resolver_fondo'
+  ) {
+    const extra =
+      item.type === 'orden_crear' && data.monto
+        ? ` · ${formatCents(data.monto)}`
+        : item.type === 'solicitud_fondo' && data.monto
+          ? ` · ${formatCents(data.monto)}`
+          : '';
+    return `${data.etiqueta || 'Orden real'}${extra} · pendiente de enviar por RPC`;
+  }
+
+  if (item.type === 'arqueo') {
+    return `Arqueo · contado ${formatCents(data.monto_contado ?? 0)} · pendiente de enviar por RPC`;
   }
 
   return 'Registro local';

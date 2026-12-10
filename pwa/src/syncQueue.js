@@ -6,7 +6,19 @@ export const SYNC_STATUS = Object.freeze({
   ERROR: 'error',
 });
 
-const SYNC_TYPES = ['operacion', 'orden'];
+const SYNC_TYPES = [
+  'operacion',
+  // 'orden' es solo el ejemplo local viejo: queda pendiente con su aviso,
+  // nunca se envía (no tiene RPC). Los tipos nuevos sí tienen RPC real.
+  'orden',
+  'orden_crear',
+  'orden_confirmar',
+  'orden_fallida',
+  'orden_cancelar',
+  'solicitud_fondo',
+  'resolver_fondo',
+  'arqueo',
+];
 const STATUSES = Object.values(SYNC_STATUS);
 
 function createId() {

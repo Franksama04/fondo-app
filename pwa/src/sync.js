@@ -6,17 +6,34 @@ import {
   markItemAsError,
 } from './syncQueue.js';
 import { replayPendingOperation } from './realOperations.js';
+import { replayPendingOrderItem } from './realOrders.js';
+import { replayPendingArqueo } from './realArqueos.js';
 import { hasSupabase } from './supabase.js';
 
 // Sincronización real: los pendientes se reenvían por las RPC de Supabase,
-// nunca escribiendo directo en las tablas. La RPC registrar_operacion es
-// idempotente por id: reintentar un pendiente nunca lo duplica.
+// nunca escribiendo directo en las tablas. Las RPC son idempotentes por
+// id: reintentar un pendiente nunca lo duplica.
 // Las órdenes locales viejas (tipo 'orden', del sistema de ejemplo) aún no
 // tienen RPC de reenvío: quedan pendientes y se avisa, no se borran ni se
 // inventa un envío por REST que la base rechazaría.
 async function sendQueueItem(item) {
   if (item.type === 'operacion') {
     return replayPendingOperation(item);
+  }
+
+  if (
+    item.type === 'orden_crear' ||
+    item.type === 'orden_confirmar' ||
+    item.type === 'orden_fallida' ||
+    item.type === 'orden_cancelar' ||
+    item.type === 'solicitud_fondo' ||
+    item.type === 'resolver_fondo'
+  ) {
+    return replayPendingOrderItem(item);
+  }
+
+  if (item.type === 'arqueo') {
+    return replayPendingArqueo(item);
   }
 
   throw new Error(

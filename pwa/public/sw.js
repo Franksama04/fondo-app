@@ -1,4 +1,4 @@
-const CACHE = 'fondo-shell-v4';
+const CACHE = 'fondo-shell-v5';
 const BASE = '/fondo-app/';
 const SHELL = [
   BASE,

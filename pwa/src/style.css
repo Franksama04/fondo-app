@@ -1274,3 +1274,22 @@ body {
   }
 }
 
+
+/* Modo de prueba: cartel morado bien visible y botones de la prueba. */
+.test-banner {
+  background: #ede9fe;
+  border: 2px dashed #6d28d9;
+  border-radius: 12px;
+  color: #4c1d95;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  margin: 12px 0;
+  padding: 12px 14px;
+}
+
+.prueba-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
