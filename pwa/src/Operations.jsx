@@ -132,10 +132,29 @@ export default function Operations({ session, onBack }) {
 
       if (result.enviado) {
         const totalCup = result.resultado?.total_cup;
-        setSuccess(
-          `${TYPE_LABELS[type]} registrada: ${formatMoney(parsedCents, selectedMoneda.codigo)} a ${rateValue} CUP` +
-            (typeof totalCup === 'number' ? ` (${formatMoney(totalCup, 'CUP')}).` : '.'),
-        );
+        // CORRECCIÓN noche 2026-12-10: la RPC puede devolver estado
+        // 'revisar' (tasa desactualizada, tasa no vigente u hora dudosa) y
+        // en ese caso el dinero SÍ se movió. Antes la pantalla decía
+        // "registrada" como si todo estuviera bien y nadie se enteraba.
+        if (result.resultado?.estado === 'revisar') {
+          const motivo = String(result.resultado?.motivo_revision || '');
+          const motivoTexto = motivo.includes('TASA_DESACTUALIZADA')
+            ? 'la tasa cambió mientras hacías la operación'
+            : motivo.includes('TASA_NO_VIGENTE')
+              ? 'la tasa ya no es vigente'
+              : motivo.includes('HORA_DUDOSA')
+                ? 'la fecha/hora de la operación es dudosa'
+                : motivo || 'revisión';
+          setSuccess(
+            `Operación registrada EN REVISIÓN (${motivoTexto}). El dinero sí se movió: revísala con el jefe antes de seguir. ${TYPE_LABELS[type]}: ${formatMoney(parsedCents, selectedMoneda.codigo)} a ${rateValue} CUP` +
+              (typeof totalCup === 'number' ? ` (${formatMoney(totalCup, 'CUP')}).` : '.'),
+          );
+        } else {
+          setSuccess(
+            `${TYPE_LABELS[type]} registrada: ${formatMoney(parsedCents, selectedMoneda.codigo)} a ${rateValue} CUP` +
+              (typeof totalCup === 'number' ? ` (${formatMoney(totalCup, 'CUP')}).` : '.'),
+          );
+        }
         await reload();
       } else {
         setSuccess(
