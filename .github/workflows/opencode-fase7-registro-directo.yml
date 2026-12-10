@@ -1,0 +1,103 @@
+name: "OpenCode — Fase 7: registro directo del trabajador por invitación"
+
+# Arreglo del registro de Miguel: que al activar la invitación la app cree
+# su cuenta de Auth y entre directo, sin que Frank cree nada a mano en
+# Supabase. NO mezclar a main: solo rama fase7/registro-directo.
+# Antes de lanzar: el repo debe tener los secrets VITE_SUPABASE_URL y
+# VITE_SUPABASE_ANON_KEY (SOLO la publishable key, NUNCA service role).
+# En Supabase (tarea aparte, en paralelo) deben estar: registro público ON
+# y Confirm email OFF. Si no están, el código debe dar un error claro.
+# Si faltan los secrets, el build sale igual pero la app queda en modo local.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opencode-fase7-registro-directo
+  cancel-in-progress: false
+
+jobs:
+  opencode-fase7-registro-directo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar OpenCode CLI
+        run: npm install -g @opencode/cli@latest
+
+      - name: "Ejecutar OpenCode (Fase 7: registro directo)"
+        id: opencode
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          set -o pipefail
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "AVISO: faltan los secrets VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY; la app se construirá en modo local."
+          fi
+          PROMPT=$(cat <<'EOF'
+          Trabajas en el repo fondo-app, PWA FONDO. Tarea ÚNICA: que el trabajador se registre y entre directo al activar su invitación, sin que Frank cree nada a mano en Supabase. Solo toca pwa/. NO toques docs/, README.md, supabase/migrations/ ni package.json raíz. NUNCA escribas ninguna URL ni clave en el código; usa solo import.meta.env.VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY. NUNCA uses service_role, sb_secret ni auth.admin en el frontend.
+
+          ESTADO REAL (no lo inventes):
+          - pwa/src/auth.js tiene phoneToEmail = t{teléfono}@fondo.local y phoneToPassword = Fondo-{PIN}; signInWorker entra con signInWithPassword y si no hay perfil llama a completar_perfil_trabajador. Activate.jsx llama a redeemInvitation (canjear_invitacion: guarda pin_hash y marca usada) y luego muestra “Pídele a Frank que cree tu usuario en Supabase…”. La migración 0007 ya está aplicada y NO cambia. Los ajustes de Supabase se están aplicando en paralelo: registro público ON y Confirm email OFF, así que supabase.auth.signUp debería devolver usuario + sesión. Si signUp devuelve signup_disabled o email_not_confirmed, es que esos ajustes no están aplicados: lanza un error claro que lo diga, no el mensaje genérico.
+          - Miguel fue borrado completo de Supabase (sin usuario Auth, sin invitación, sin perfil), así que es una pizarra limpia. NO crees ninguna invitación, usuario ni PIN.
+
+          HAZ, EN ORDEN:
+          A. En pwa/src/auth.js añade signUpWorker(phone, pin) con supabase.auth.signUp({ email: phoneToEmail(phone), password: phoneToPassword(pin) }). Si el error es “User already registered”, haz fallback a signInWorker. Si es signup_disabled o email_not_confirmed, lanza un error claro de ajustes de Supabase. Si data.session es null, lanza error, no lo trates como éxito.
+          B. En pwa/src/Activate.jsx, tras redeemInvitation con éxito, llama a signUpWorker y luego a signInWorker, y entra directo con onLogin(session). Borra el texto que pide a Frank crear el usuario en Supabase y el hint “Después Frank crea tu usuario”. Pon “Creando tu cuenta…” mientras trabaja. Limpia el PIN solo tras el éxito.
+          C. En pwa/src/Login.jsx pasa onLogin a <Activate …> para que pueda entrar directo.
+          D. En pwa/src/auth.js cambia el error de signInWorker “Tu usuario aún no está activado: pídele a Frank que lo cree en Supabase” por “Teléfono o PIN incorrectos, o tu cuenta aún no está creada. Revisa el PIN o vuelve a activar tu invitación.”
+          E. En pwa/public/sw.js sube CACHE de 'fondo-shell-v2' a 'fondo-shell-v3'.
+          F. Verificación: npm install y npm run build dentro de pwa/ y corrige solo errores de compilación. Pruebas caja negra: código de invitación malo rechaza; canjear dos veces la misma invitación rechaza; PIN incorrecto muestra el mensaje nuevo; login de jefe sigue funcionando. Pruebas caja blanca: que ningún archivo de pwa/src contenga 'service_role', 'service-role', 'sb_secret' ni una URL de Supabase escrita a mano, y que el PIN nunca se guarde en texto plano en localStorage ni en el código.
+
+          Después del build, puerta de salida: npm install + npm run build en pwa/, test dist/index.html. Solo entonces crea rama fase7/registro-directo (idempotente), git add pwa/, commit “Fase 7: registro directo del trabajador por invitación (sin paso manual en Supabase)”, push a esa rama, NUNCA a main, NO abras PR, NO mezcles.
+          EOF
+          )
+          echo "Comprobando límite gratuito de DeepSeek…"
+          opencode run --standalone --auto -m opencode/deepseek-v4.1-flash-free "$PROMPT" 2>&1 | tee opencode-fase7-registro-directo.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          if grep -qiE 'FreeUsageLimitError|free usage limit|429' opencode-fase7-registro-directo.log; then
+            echo "LIMIT_REACHED: límite gratuito alcanzado; no se sube nada."
+            echo "limit_reached=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "OpenCode falló con código $EXIT_CODE; no se sube nada."
+            exit "$EXIT_CODE"
+          fi
+
+      - name: Verificar build en pwa/
+        if: steps.opencode.outputs.limit_reached != 'true'
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          cd pwa && npm install && npm run build && test -f dist/index.html
+          echo "Comprobando que no haya secretos en el código…"
+          if grep -rInE "service_role|service-role|sb_secret|supabase\.co" pwa/src/ 2>/dev/null; then
+            echo "ERROR: posible secreto o URL escrita a mano en pwa/src."
+            exit 1
+          fi
+
+      - name: Subir cambios a la rama fase7/registro-directo
+        if: steps.opencode.outputs.limit_reached != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout fase7/registro-directo 2>/dev/null || git checkout -b fase7/registro-directo
+          git add pwa/
+          git commit -m "Fase 7: registro directo del trabajador por invitación (sin paso manual en Supabase)" || echo "Nothing to commit"
+          git push origin fase7/registro-directo --force-with-lease
