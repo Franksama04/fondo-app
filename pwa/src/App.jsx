@@ -6,25 +6,29 @@ import Workers from './Workers.jsx';
 import Sync from './Sync.jsx';
 import Arqueos from './Arqueos.jsx';
 import RealSummary from './RealSummary.jsx';
-import { loadBalances } from './operations.js';
-import {
-  clearSession,
-  createRealSession,
-  loadActiveSession,
-} from './session.js';
-import { signOutReal } from './auth.js';
+import CajaYTasas from './CajaYTasas.jsx';
+import ActivationGate from './ActivationGate.jsx';
+import { clearSession, createRealSession, loadActiveSession } from './session.js';
+import { fetchActivationState, signOutReal } from './auth.js';
 import { supabase } from './supabase.js';
+import { syncPendingItems } from './sync.js';
+import { countPendingItems, loadSyncQueue } from './syncQueue.js';
+import { useOnlineStatus } from './useOnline.js';
 
 function Welcome({
   session,
+  online,
+  pendingCount,
   onLogout,
   onOpenOperations,
   onOpenOrders,
   onOpenWorkers,
   onOpenSync,
   onOpenArqueos,
+  onOpenCaja,
 }) {
   const isReal = session.kind === 'real';
+  const isBoss = session.role === 'jefe';
 
   return (
     <section className="card welcome" aria-labelledby="welcome-title">
@@ -34,7 +38,7 @@ function Welcome({
       </h1>
 
       {isReal ? (
-        session.role === 'jefe' ? (
+        isBoss ? (
           <p className="welcome-phone">
             Correo: <strong>{session.email}</strong>
           </p>
@@ -49,6 +53,18 @@ function Welcome({
         </p>
       )}
 
+      {!online && (
+        <p className="connection-note" role="status">
+          Sin conexión ahora mismo. Puedes seguir trabajando: lo que registres
+          quedará pendiente y se enviará solo cuando vuelva internet.
+        </p>
+      )}
+      {online && pendingCount > 0 && (
+        <p className="hint" role="status">
+          Tienes {pendingCount} pendiente(s) de sincronizar.
+        </p>
+      )}
+
       {isReal && <RealSummary session={session} />}
 
       <div className="welcome-actions">
@@ -58,9 +74,16 @@ function Welcome({
         <button className="btn btn-secondary" type="button" onClick={onOpenOrders}>
           Órdenes
         </button>
-        <button className="btn btn-secondary" type="button" onClick={onOpenWorkers}>
-          Trabajadores
-        </button>
+        {isBoss && (
+          <>
+            <button className="btn btn-secondary" type="button" onClick={onOpenCaja}>
+              Caja y tasas
+            </button>
+            <button className="btn btn-secondary" type="button" onClick={onOpenWorkers}>
+              Trabajadores
+            </button>
+          </>
+        )}
         <button className="btn btn-secondary" type="button" onClick={onOpenArqueos}>
           Arqueos
         </button>
@@ -76,12 +99,28 @@ function Welcome({
 }
 
 export default function App() {
-  const [session, setSession] = useState(() => {
-    const storedSession = loadActiveSession();
-    if (storedSession && storedSession.kind !== 'real') loadBalances();
-    return storedSession;
-  });
+  const [session, setSession] = useState(() => loadActiveSession());
   const [view, setView] = useState('welcome');
+  const [pendingCount, setPendingCount] = useState(() => countPendingItems(loadSyncQueue()));
+  const online = useOnlineStatus();
+
+  // Al volver internet, intentar enviar los pendientes solos, sin borrar
+  // nada si falla: quedan pendientes para el próximo intento.
+  useEffect(() => {
+    if (!online || !session) return undefined;
+    let active = true;
+    syncPendingItems()
+      .then((result) => {
+        if (active) setPendingCount(countPendingItems(result.queue));
+      })
+      .catch(() => {
+        if (active) setPendingCount(countPendingItems(loadSyncQueue()));
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
 
   useEffect(() => {
     if (!session || session.kind !== 'real' || !supabase) return undefined;
@@ -107,14 +146,10 @@ export default function App() {
   }, [session]);
 
   function handleLogin(nextSession) {
-    if (nextSession.kind === 'real') {
-      createRealSession(nextSession);
-    } else {
-      loadBalances();
-    }
-
+    createRealSession(nextSession);
     setSession(nextSession);
     setView('welcome');
+    setPendingCount(countPendingItems(loadSyncQueue()));
   }
 
   function handleLogout() {
@@ -124,6 +159,35 @@ export default function App() {
     setView('welcome');
   }
 
+  async function handleActivated() {
+    // El jefe pegó su código: releer el estado y pasar a modo completo.
+    try {
+      const state = await fetchActivationState();
+      if (state?.activado) {
+        const nextSession = { ...session, activado: true };
+        createRealSession(nextSession);
+        setSession(nextSession);
+        setView('welcome');
+      }
+    } catch {
+      // Si no se puede releer por red, salir y volver a entrar lo confirma.
+      handleLogout();
+    }
+  }
+
+  // Jefe sin activar: solo modo lectura + formulario del código.
+  if (session && session.role === 'jefe' && session.activado === false) {
+    return (
+      <main className="app">
+        <ActivationGate
+          session={session}
+          onActivated={handleActivated}
+          onLogout={handleLogout}
+        />
+      </main>
+    );
+  }
+
   return (
     <main className="app">
       {!session ? (
@@ -131,7 +195,9 @@ export default function App() {
       ) : view === 'workers' ? (
         <Workers session={session} onBack={() => setView('welcome')} />
       ) : view === 'operations' ? (
-        <Operations onBack={() => setView('welcome')} />
+        <Operations session={session} onBack={() => setView('welcome')} />
+      ) : view === 'caja' ? (
+        <CajaYTasas onBack={() => setView('welcome')} />
       ) : view === 'orders' ? (
         <Orders onBack={() => setView('welcome')} />
       ) : view === 'sync' ? (
@@ -141,12 +207,15 @@ export default function App() {
       ) : (
         <Welcome
           session={session}
+          online={online}
+          pendingCount={pendingCount}
           onLogout={handleLogout}
           onOpenOperations={() => setView('operations')}
           onOpenOrders={() => setView('orders')}
           onOpenWorkers={() => setView('workers')}
           onOpenSync={() => setView('sync')}
           onOpenArqueos={() => setView('arqueos')}
+          onOpenCaja={() => setView('caja')}
         />
       )}
     </main>

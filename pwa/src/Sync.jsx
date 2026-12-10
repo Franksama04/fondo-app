@@ -32,6 +32,13 @@ function describeItem(item) {
   const data = item.data || {};
 
   if (item.type === 'operacion') {
+    // Formato nuevo (real, RPC): tipo venta_divisa/compra_divisa, monto en
+    // centavos de la moneda. Formato viejo (ejemplo local): buy/sell + usdCents.
+    if (data.tipo) {
+      const operationLabel =
+        data.tipo === 'venta_divisa' ? 'Venta' : data.tipo === 'compra_divisa' ? 'Compra' : 'Operación';
+      return `${operationLabel} ${formatCents(data.monto ?? 0)} · pendiente de enviar por RPC`;
+    }
     const operationLabel = data.type === 'buy' ? 'Compra' : 'Venta';
     return `${operationLabel} ${formatCents(data.usdCents ?? 0)} USD · ${data.rate ?? '—'} CUP/USD`;
   }

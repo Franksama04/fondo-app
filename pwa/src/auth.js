@@ -8,6 +8,13 @@ export function phoneToPassword(pin) {
   return `Fondo-${pin}`;
 }
 
+function newUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function authError(error, fallback) {
   const code = String(error?.code || '').toLowerCase();
   const message = String(error?.message || '').toLowerCase();
@@ -41,6 +48,9 @@ function rpcError(error, fallback) {
   if (message.includes('SOLO_JEFE')) {
     return 'Solo el jefe puede crear invitaciones.';
   }
+  if (message.includes('NO_ACTIVADO')) {
+    return 'Tu cuenta está en modo lectura: activa tu fondo con el código de Frank para poder usarla.';
+  }
   if (message.includes('TELEFONO_INVALIDO')) {
     return 'El teléfono debe tener 8 dígitos.';
   }
@@ -62,6 +72,18 @@ function rpcError(error, fallback) {
   if (message.includes('NO_SE_PUDO_GENERAR_CODIGO')) {
     return 'No se pudo generar el código. Inténtalo de nuevo.';
   }
+  if (message.includes('CODIGO_INVALIDO')) {
+    return 'Ese código de activación no es válido para tu cuenta. Revisa el código que te dio Frank.';
+  }
+  if (message.includes('YA_ACTIVADO')) {
+    return 'Tu fondo ya está activado.';
+  }
+  if (message.includes('SOLO_ADMIN')) {
+    return 'Solo Frank puede ver los códigos de activación.';
+  }
+  if (message.includes('REGISTRO_ELIMINADO') || message.includes('REGISTRO_VENCIDO')) {
+    return 'Tu registro fue eliminado por pasar más de una semana sin activar. Regístrate de nuevo si quieres usar FONDO.';
+  }
 
   return message ? `${fallback} (${message})` : fallback;
 }
@@ -77,6 +99,133 @@ export async function fetchProfile(userId) {
 
   if (error) throw new Error(error.message || 'No se pudo leer el perfil.');
   return data;
+}
+
+// Estado de activación del fondo del usuario que llama. Devuelve
+// { activado, creada_en, vence_en, dias_restantes, expirado, eliminado }.
+// Si el fondo lleva más de 7 días sin activar, la propia RPC lo borra
+// (organización + usuario Auth) y devuelve expirado/eliminado.
+export async function fetchActivationState() {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+
+  const { data, error } = await supabase.rpc('mi_estado_activacion');
+
+  if (error) {
+    throw new Error(rpcError(error, 'No se pudo leer el estado de activación.'));
+  }
+  return data || { activado: false };
+}
+
+export async function isPlatformAdmin() {
+  if (!supabase) return false;
+  try {
+    const { data, error } = await supabase.rpc('is_platform_admin');
+    if (error) return false;
+    return data === true;
+  } catch {
+    return false;
+  }
+}
+
+// Solo Frank (super admin) puede ver los códigos de activación pendientes.
+export async function listActivationCodes() {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+
+  const { data, error } = await supabase.rpc('listar_codigos_activacion');
+
+  if (error) {
+    throw new Error(rpcError(error, 'No se pudieron leer los códigos de activación.'));
+  }
+  return Array.isArray(data) ? data : [];
+}
+
+export async function redeemActivationCode(code) {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+
+  const { data, error } = await supabase.rpc('canjear_codigo_activacion', {
+    p_codigo: String(code || '').trim().toUpperCase(),
+  });
+
+  if (error) {
+    throw new Error(rpcError(error, 'No se pudo activar tu fondo.'));
+  }
+  return data;
+}
+
+// Registro de un jefe nuevo: crea su cuenta Auth y, en la misma llamada,
+// su organización/fondo con monedas CUP/USD/EUR y cajas centrales en 0.
+// El código de activación se genera en el servidor y NO se devuelve aquí:
+// solo Frank lo ve. El jefe queda en modo lectura hasta activarlo.
+export async function signUpBoss({ name, email, password }) {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+
+  const cleanEmail = String(email || '').trim();
+  const cleanName = String(name || '').trim();
+
+  const { data, error } = await supabase.auth.signUp({
+    email: cleanEmail,
+    password,
+  });
+
+  if (error) {
+    const code = String(error?.code || '').toLowerCase();
+    const message = String(error?.message || '').toLowerCase();
+
+    if (
+      code === 'signup_disabled' ||
+      message.includes('signups not allowed') ||
+      message.includes('signup is disabled') ||
+      message.includes('signup disabled')
+    ) {
+      throw new Error(
+        'El registro público está desactivado en Supabase. Pídele a Frank que active "Allow new users to sign up" en Authentication > Providers > Email.',
+      );
+    }
+
+    if (code === 'email_not_confirmed' || message.includes('email not confirmed')) {
+      throw new Error(
+        'La confirmación de correo está activada en Supabase. Pídele a Frank que la desactive en Authentication > Providers > Email.',
+      );
+    }
+
+    if (
+      code === 'user_already_exists' ||
+      message.includes('user already registered') ||
+      message.includes('already registered') ||
+      message.includes('already exists')
+    ) {
+      // Ya existe: intenta entrar directo con esa contraseña.
+      return signInBoss(cleanEmail, password);
+    }
+
+    throw new Error(
+      authError(error, 'No se pudo crear tu cuenta de jefe. Inténtalo de nuevo.'),
+    );
+  }
+
+  if (!data?.user?.id) {
+    throw new Error('Supabase no devolvió el usuario al crear tu cuenta.');
+  }
+
+  // Crear organización + perfil de jefe + monedas + cajas + código.
+  // Idempotente: si el perfil ya existe, devuelve el fondo existente.
+  const { data: orgData, error: orgError } = await supabase.rpc('registrar_jefe', {
+    p_nombre: cleanName,
+  });
+
+  if (orgError) {
+    throw new Error(rpcError(orgError, 'Se creó tu cuenta pero no se pudo crear tu fondo.'));
+  }
+
+  // Si no hay sesión (confirmación por correo activada por error), avisar.
+  if (!data?.session) {
+    throw new Error(
+      'Tu cuenta se creó pero Supabase no devolvió sesión. Revisa que la confirmación de correo esté desactivada.',
+    );
+  }
+
+  const session = await signInBoss(cleanEmail, password);
+  return { ...session, orgCreated: true, orgData: orgData || null };
 }
 
 export async function signInBoss(email, password) {
@@ -106,6 +255,28 @@ export async function signInBoss(email, password) {
     throw new Error('Tu perfil de jefe está inactivo. Pídele a Frank que lo active.');
   }
 
+  // Modo lectura o vencido: se lee el estado de activación del fondo.
+  let activado = true;
+  try {
+    const state = await fetchActivationState();
+    if (state?.expirado || state?.eliminado) {
+      await supabase.auth.signOut();
+      throw new Error(
+        'Tu registro fue eliminado por pasar más de una semana sin activar. Regístrate de nuevo si quieres usar FONDO.',
+      );
+    }
+    activado = state?.activado !== false;
+  } catch (stateError) {
+    // Si la migración 0008 aún no está aplicada, la RPC no existe: no bloquear
+    // a Frank (su fondo ya existía antes). Los jefes nuevos no llegan aquí
+    // sin la migración, porque registrar_jefe tampoco existiría.
+    if (String(stateError?.message || '').includes('no se pudo leer el estado')) {
+      activado = true;
+    } else {
+      throw stateError;
+    }
+  }
+
   return {
     kind: 'real',
     role: 'jefe',
@@ -114,6 +285,7 @@ export async function signInBoss(email, password) {
     nombre: profile.nombre,
     email: email.trim(),
     phone: profile.telefono || '',
+    activado,
   };
 }
 
@@ -237,6 +409,7 @@ export async function signInWorker(phone, pin) {
     nombre: profile.nombre,
     email: phoneToEmail(phone),
     phone: profile.telefono || phone,
+    activado: true,
   };
 }
 
@@ -275,6 +448,10 @@ export async function redeemInvitation({ phone, code, pin }) {
     ok: true,
     nombre: typeof data?.nombre === 'string' ? data.nombre : '',
   };
+}
+
+export function createOperationId() {
+  return newUuid();
 }
 
 export async function signOutReal() {

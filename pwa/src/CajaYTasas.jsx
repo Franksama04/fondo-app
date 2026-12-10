@@ -1,0 +1,340 @@
+import { useEffect, useState } from 'react';
+import { fetchActiveRates, fetchBalances, fetchMonedas } from './realData.js';
+import { definirTasa, parseMoneyToCents, registrarAporte, registrarRetiro } from './caja.js';
+
+const moneyFormatter = new Intl.NumberFormat('es-ES', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function formatCents(cents) {
+  const value = typeof cents === 'number' ? cents : Number(cents);
+  if (!Number.isFinite(value)) return '—';
+  return moneyFormatter.format(value / 100);
+}
+
+// Solo jefe. Poner/sacar dinero de la caja central y cambiar tasas, todo
+// contra Supabase. Los saldos no se escriben a mano: cada aporte/retiro es
+// un movimiento en el libro, y cada cambio de tasa cierra la anterior.
+export default function CajaYTasas({ onBack }) {
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [monedas, setMonedas] = useState([]);
+  const [balances, setBalances] = useState([]);
+  const [rates, setRates] = useState([]);
+
+  const [moveMoneda, setMoveMoneda] = useState('');
+  const [moveTipo, setMoveTipo] = useState('aporte');
+  const [moveMonto, setMoveMonto] = useState('');
+  const [moveNota, setMoveNota] = useState('');
+  const [moveError, setMoveError] = useState('');
+  const [moveSuccess, setMoveSuccess] = useState('');
+  const [moveWorking, setMoveWorking] = useState(false);
+
+  const [rateMoneda, setRateMoneda] = useState('');
+  const [rateCompra, setRateCompra] = useState('');
+  const [rateVenta, setRateVenta] = useState('');
+  const [rateError, setRateError] = useState('');
+  const [rateSuccess, setRateSuccess] = useState('');
+  const [rateWorking, setRateWorking] = useState(false);
+
+  async function reload() {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [loadedMonedas, loadedBalances, loadedRates] = await Promise.all([
+        fetchMonedas(),
+        fetchBalances(),
+        fetchActiveRates(),
+      ]);
+      setMonedas(loadedMonedas);
+      setBalances(loadedBalances);
+      setRates(loadedRates);
+      if (loadedMonedas.length > 0) {
+        setMoveMoneda((current) => current || loadedMonedas[0].id);
+        const noBase = loadedMonedas.filter((m) => !m.es_base);
+        setRateMoneda((current) => current || noBase[0]?.id || '');
+      }
+    } catch (error) {
+      setLoadError(error.message || 'No se pudieron cargar la caja y las tasas.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleMove(event) {
+    event.preventDefault();
+    const cents = parseMoneyToCents(moveMonto);
+    if (!moveMoneda) {
+      setMoveError('Elige una moneda.');
+      return;
+    }
+    if (cents === null) {
+      setMoveError('El monto debe ser mayor que 0, con dos decimales como máximo.');
+      return;
+    }
+    setMoveError('');
+    setMoveSuccess('');
+    setMoveWorking(true);
+    try {
+      if (moveTipo === 'aporte') {
+        await registrarAporte({ monedaId: moveMoneda, montoCents: cents, nota: moveNota });
+        setMoveSuccess(`Aporte registrado: ${formatCents(cents)} en la caja central.`);
+      } else {
+        await registrarRetiro({ monedaId: moveMoneda, montoCents: cents, nota: moveNota });
+        setMoveSuccess(`Retiro registrado: ${formatCents(cents)} de la caja central.`);
+      }
+      setMoveMonto('');
+      setMoveNota('');
+      await reload();
+    } catch (error) {
+      setMoveError(error.message || 'No se pudo mover el dinero.');
+    } finally {
+      setMoveWorking(false);
+    }
+  }
+
+  async function handleRate(event) {
+    event.preventDefault();
+    if (!rateMoneda) {
+      setRateError('Elige una moneda (USD o EUR).');
+      return;
+    }
+    setRateError('');
+    setRateSuccess('');
+    setRateWorking(true);
+    try {
+      await definirTasa({ monedaId: rateMoneda, compra: rateCompra, venta: rateVenta });
+      setRateSuccess('Tasa nueva guardada. La anterior quedó cerrada.');
+      setRateCompra('');
+      setRateVenta('');
+      await reload();
+    } catch (error) {
+      setRateError(error.message || 'No se pudo cambiar la tasa.');
+    } finally {
+      setRateWorking(false);
+    }
+  }
+
+  const rateByMoneda = new Map(rates.map((r) => [r.moneda_id, r]));
+  const centralBalances = balances.filter((b) => b.tipo === 'central');
+
+  return (
+    <section className="card" aria-labelledby="caja-title">
+      <div className="operations-header">
+        <div>
+          <p className="brand">FONDO</p>
+          <h1 id="caja-title">Caja y tasas</h1>
+          <p className="hint">
+            Solo el jefe. El dinero se mueve con aportes y retiros; el saldo nunca
+            se escribe a mano.
+          </p>
+        </div>
+        <button className="btn btn-secondary btn-small" type="button" onClick={onBack}>
+          Volver
+        </button>
+      </div>
+
+      {loading ? (
+        <p className="hint">Cargando caja y tasas…</p>
+      ) : loadError ? (
+        <p className="form-error" role="alert">
+          {loadError}
+        </p>
+      ) : (
+        <>
+          <section className="real-block" aria-labelledby="caja-saldos-title">
+            <h2 id="caja-saldos-title">Caja central ahora</h2>
+            {centralBalances.length === 0 ? (
+              <p className="hint">No hay saldos visibles todavía.</p>
+            ) : (
+              <ul className="real-balances">
+                {centralBalances.map((balance) => (
+                  <li className="real-balance" key={balance.cuenta_id}>
+                    <div className="real-balance-info">
+                      <span className="real-balance-name">{balance.nombre}</span>
+                      <span className="real-balance-type">Caja central</span>
+                    </div>
+                    <strong className="real-balance-value">
+                      {balance.moneda_codigo} {formatCents(balance.saldo)}
+                    </strong>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="real-block" aria-labelledby="caja-mover-title">
+            <h2 id="caja-mover-title">Poner o sacar dinero</h2>
+            <form className="login-form" onSubmit={handleMove} noValidate>
+              <div className="field">
+                <label htmlFor="move-tipo">Movimiento</label>
+                <select
+                  id="move-tipo"
+                  value={moveTipo}
+                  onChange={(event) => {
+                    setMoveTipo(event.target.value);
+                    setMoveError('');
+                    setMoveSuccess('');
+                  }}
+                >
+                  <option value="aporte">Poner dinero (aporte)</option>
+                  <option value="retiro">Sacar dinero (retiro)</option>
+                </select>
+              </div>
+
+              <div className="field">
+                <label htmlFor="move-moneda">Moneda</label>
+                <select
+                  id="move-moneda"
+                  value={moveMoneda}
+                  onChange={(event) => setMoveMoneda(event.target.value)}
+                >
+                  {monedas.map((moneda) => (
+                    <option key={moneda.id} value={moneda.id}>
+                      {moneda.codigo} — {moneda.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field">
+                <label htmlFor="move-monto">Monto</label>
+                <input
+                  id="move-monto"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="Ej. 100"
+                  value={moveMonto}
+                  onChange={(event) => {
+                    setMoveMonto(event.target.value);
+                    setMoveError('');
+                  }}
+                />
+                <small>Máximo dos decimales.</small>
+              </div>
+
+              <div className="field">
+                <label htmlFor="move-nota">Nota (opcional)</label>
+                <input
+                  id="move-nota"
+                  type="text"
+                  autoComplete="off"
+                  placeholder="Ej. Fondo inicial"
+                  value={moveNota}
+                  onChange={(event) => setMoveNota(event.target.value)}
+                />
+              </div>
+
+              {moveError && (
+                <p className="form-error" role="alert">
+                  {moveError}
+                </p>
+              )}
+              {moveSuccess && (
+                <p className="form-success" role="status">
+                  {moveSuccess}
+                </p>
+              )}
+
+              <button className="btn" type="submit" disabled={moveWorking}>
+                {moveWorking
+                  ? 'Guardando…'
+                  : moveTipo === 'aporte'
+                    ? 'Poner dinero en la caja'
+                    : 'Sacar dinero de la caja'}
+              </button>
+            </form>
+          </section>
+
+          <section className="real-block" aria-labelledby="caja-tasas-title">
+            <h2 id="caja-tasas-title">Cambiar tasa</h2>
+            <p className="hint">
+              La tasa nueva cierra la anterior. La moneda base (CUP) no lleva tasa.
+            </p>
+            <form className="login-form" onSubmit={handleRate} noValidate>
+              <div className="field">
+                <label htmlFor="rate-moneda">Moneda</label>
+                <select
+                  id="rate-moneda"
+                  value={rateMoneda}
+                  onChange={(event) => {
+                    setRateMoneda(event.target.value);
+                    const current = rateByMoneda.get(event.target.value);
+                    setRateCompra(current ? String(current.tasa_compra) : '');
+                    setRateVenta(current ? String(current.tasa_venta) : '');
+                    setRateError('');
+                  }}
+                >
+                  {monedas
+                    .filter((m) => !m.es_base)
+                    .map((moneda) => (
+                      <option key={moneda.id} value={moneda.id}>
+                        {moneda.codigo} — {moneda.nombre}
+                        {rateByMoneda.get(moneda.id)
+                          ? ` (ahora ${rateByMoneda.get(moneda.id).tasa_compra}/${rateByMoneda.get(moneda.id).tasa_venta})`
+                          : ' (sin tasa todavía)'}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="field">
+                <label htmlFor="rate-compra">Compra (CUP por unidad)</label>
+                <input
+                  id="rate-compra"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="Ej. 950"
+                  value={rateCompra}
+                  onChange={(event) => {
+                    setRateCompra(event.target.value);
+                    setRateError('');
+                  }}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="rate-venta">Venta (CUP por unidad)</label>
+                <input
+                  id="rate-venta"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="Ej. 980"
+                  value={rateVenta}
+                  onChange={(event) => {
+                    setRateVenta(event.target.value);
+                    setRateError('');
+                  }}
+                />
+              </div>
+
+              {rateError && (
+                <p className="form-error" role="alert">
+                  {rateError}
+                </p>
+              )}
+              {rateSuccess && (
+                <p className="form-success" role="status">
+                  {rateSuccess}
+                </p>
+              )}
+
+              <button className="btn" type="submit" disabled={rateWorking}>
+                {rateWorking ? 'Guardando…' : 'Guardar tasa nueva'}
+              </button>
+            </form>
+          </section>
+        </>
+      )}
+    </section>
+  );
+}

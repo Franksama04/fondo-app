@@ -1,0 +1,60 @@
+name: "Publicar PWA en GitHub Pages (docs/)"
+
+# Después de mezclar el lote a main, lanzar a mano: construye pwa/ con los
+# secrets (solo URL + publishable key, nunca service role) y copia el
+# resultado a docs/, que es lo que sirve GitHub Pages. Sin este paso, la
+# app publicada seguiría siendo la versión vieja aunque main ya tenga el
+# código nuevo.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publicar-pwa-docs
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build de la PWA
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          cd pwa && npm install && npm run build && test -f dist/index.html
+          echo "Comprobando que no haya secretos en el código…"
+          if grep -rInE "service_role|service-role|sb_secret|supabase\.co" pwa/src/ 2>/dev/null; then
+            echo "ERROR: posible secreto o URL escrita a mano en pwa/src."
+            exit 1
+          fi
+
+      - name: Copiar el build a docs/
+        run: |
+          rm -rf docs
+          mkdir docs
+          cp -r pwa/dist/. docs/
+          test -f docs/index.html
+          grep -q "fondo-shell-v4" docs/sw.js && echo "Service worker v4 OK"
+
+      - name: Subir docs/ a main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/
+          git commit -m "Publicar PWA: lote 2026-12-10 (login 2 pestañas, caja y tasas, offline, activación)" || echo "Nothing to commit"
+          git push origin main
