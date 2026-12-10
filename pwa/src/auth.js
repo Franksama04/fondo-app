@@ -117,6 +117,61 @@ export async function signInBoss(email, password) {
   };
 }
 
+export async function signUpWorker(phone, pin) {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+
+  const { data, error } = await supabase.auth.signUp({
+    email: phoneToEmail(phone),
+    password: phoneToPassword(pin),
+  });
+
+  if (error) {
+    const code = String(error?.code || '').toLowerCase();
+    const message = String(error?.message || '').toLowerCase();
+
+    if (
+      code === 'signup_disabled' ||
+      message.includes('signups not allowed') ||
+      message.includes('signup is disabled') ||
+      message.includes('signup disabled')
+    ) {
+      throw new Error(
+        'El registro público está desactivado en Supabase. Pídele a Frank que active "Allow new users to sign up" en Authentication > Providers > Email.',
+      );
+    }
+
+    if (code === 'email_not_confirmed' || message.includes('email not confirmed')) {
+      throw new Error(
+        'La confirmación de correo está activada en Supabase. Pídele a Frank que la desactive en Authentication > Providers > Email para que puedas entrar directo.',
+      );
+    }
+
+    if (
+      code === 'user_already_exists' ||
+      message.includes('user already registered') ||
+      message.includes('already registered') ||
+      message.includes('already exists')
+    ) {
+      return signInWorker(phone, pin);
+    }
+
+    throw new Error(
+      authError(
+        error,
+        'No se pudo crear tu cuenta. Revisa los ajustes de Supabase e inténtalo de nuevo.',
+      ),
+    );
+  }
+
+  if (!data?.session) {
+    throw new Error(
+      'Supabase no devolvió una sesión al crear tu cuenta. Revisa que el registro público esté activo y la confirmación de correo desactivada.',
+    );
+  }
+
+  return data.session;
+}
+
 export async function signInWorker(phone, pin) {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
 
@@ -136,7 +191,7 @@ export async function signInWorker(phone, pin) {
       message.includes('invalid credentials')
     ) {
       throw new Error(
-        'Tu usuario aún no está activado: pídele a Frank que lo cree en Supabase.',
+        'Teléfono o PIN incorrectos, o tu cuenta aún no está creada. Revisa el PIN o vuelve a activar tu invitación.',
       );
     }
 

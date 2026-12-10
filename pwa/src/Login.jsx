@@ -324,7 +324,7 @@ export default function Login({ onLogin }) {
       {mode === 'activar' && (
         <Activate
           onBack={() => changeMode(hasSupabase ? 'trabajador' : 'local')}
-          onLoginMode={() => changeMode('trabajador')}
+          onLogin={onLogin}
         />
       )}
     </section>

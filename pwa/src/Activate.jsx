@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { redeemInvitation } from './auth.js';
+import { redeemInvitation, signInWorker, signUpWorker } from './auth.js';
 import { hasSupabase } from './supabase.js';
 
 const PHONE_PATTERN = /^\d{8}$/;
@@ -22,14 +22,14 @@ function validate({ phone, code, pin, pinConfirm }) {
   return '';
 }
 
-export default function Activate({ onBack, onLoginMode }) {
+export default function Activate({ onBack, onLogin }) {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [pin, setPin] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState(null);
   const [working, setWorking] = useState(false);
+  const [workingLabel, setWorkingLabel] = useState('Activando…');
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -46,47 +46,29 @@ export default function Activate({ onBack, onLoginMode }) {
     }
 
     setError('');
+    setWorkingLabel('Activando…');
     setWorking(true);
 
     try {
-      const result = await redeemInvitation({ phone, code, pin });
-      setSuccess({ phone, pin, nombre: result.nombre });
+      await redeemInvitation({ phone, code, pin });
+      setWorkingLabel('Creando tu cuenta…');
+      await signUpWorker(phone, pin);
+      const session = await signInWorker(phone, pin);
       setPin('');
       setPinConfirm('');
       setCode('');
+      onLogin(session);
     } catch (activationError) {
-      setSuccess(null);
       setError(activationError.message || 'No se pudo activar la invitación.');
     } finally {
       setWorking(false);
     }
   }
 
-  if (success) {
-    return (
-      <div className="activation-result">
-        <p className="form-success" role="status">
-          Listo. Pídele a Frank que cree tu usuario en Supabase (Authentication, Add
-          user, correo t{success.phone}@fondo.local, contraseña Fondo-{success.pin},
-          Auto Confirm) y luego entra con teléfono + PIN.
-        </p>
-
-        <div className="activation-actions">
-          <button className="btn" type="button" onClick={onLoginMode}>
-            Entrar con teléfono + PIN
-          </button>
-          <button className="btn btn-secondary" type="button" onClick={onBack}>
-            Volver
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <form className="login-form" onSubmit={handleSubmit} noValidate>
       <p className="hint">
-        Activa tu invitación una sola vez. Después Frank crea tu usuario en Supabase.
+        Activa tu invitación una sola vez. Entrarás directo con tu teléfono y tu PIN.
       </p>
 
       <div className="field">
@@ -171,7 +153,7 @@ export default function Activate({ onBack, onLoginMode }) {
       )}
 
       <button className="btn" type="submit" disabled={working}>
-        {working ? 'Activando…' : 'Activar invitación'}
+        {working ? workingLabel : 'Activar invitación'}
       </button>
 
       <button className="btn btn-secondary" type="button" onClick={onBack}>
