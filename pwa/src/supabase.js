@@ -32,4 +32,5 @@ export const supabase = config
 
 export const hasSupabase = Boolean(supabase);
 
-export const SUPABASE_OFFLINE_MESSAGE = 'Sin conexión a Supabase: modo local.';
+export const SUPABASE_OFFLINE_MESSAGE =
+  'Sin conexión a Supabase: no se puede entrar ahora. Si ya entraste antes, tus operaciones quedan pendientes y se envían solas cuando vuelva internet.';

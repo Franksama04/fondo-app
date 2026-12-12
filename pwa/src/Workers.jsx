@@ -170,7 +170,7 @@ export default function Workers({ session, onBack }) {
                 <a
                   className="btn btn-small"
                   href={`https://wa.me/?text=${encodeURIComponent(
-                    `Hola ${realInvite.name}, tu invitación de FONDO es ${realInvite.code}. Vence en 7 días. Abre la app, entra en "Activar invitación" con tu teléfono y este código.`,
+                    `Hola ${realInvite.name}, tu invitación de FONDO es ${realInvite.code}. Vence en 7 días. Abre la app, entra en Trabajador → Primer registro con tu teléfono y este código, y elige tu PIN.`,
                   )}`}
                   target="_blank"
                   rel="noreferrer"

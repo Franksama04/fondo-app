@@ -1,0 +1,41 @@
+name: "Purgar jefes sin activar (cada día)"
+
+# Borrado automático de jefes que llevan más de una semana en modo lectura
+# sin activar (migración 0008, RPC purgar_jefes_sin_activar). La RPC solo
+# borra fondos sin activar con más de 7 días; no toca nada más. También se
+# puede lanzar a mano. La purga también ocurre al entrar (mi_estado_activacion),
+# esto es solo la limpieza diaria para los que nunca vuelven a entrar.
+# Solo usa la anon key (pública por diseño); nunca service role.
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  purgar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Llamar a purgar_jefes_sin_activar
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "Faltan los secrets VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY."
+            exit 1
+          fi
+          RESPONSE=$(curl -s -X POST "$VITE_SUPABASE_URL/rest/v1/rpc/purgar_jefes_sin_activar" \
+            -H "apikey: $VITE_SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $VITE_SUPABASE_ANON_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}')
+          echo "Respuesta: $RESPONSE"
+          echo "$RESPONSE" | grep -q '"ok":true' || echo "$RESPONSE" | grep -q '"eliminados"' || {
+            echo "ERROR: la RPC no devolvió el resultado esperado (¿migración 0008 aplicada?)."
+            exit 1
+          }

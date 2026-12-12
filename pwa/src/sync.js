@@ -5,76 +5,46 @@ import {
   markItemSynced,
   markItemAsError,
 } from './syncQueue.js';
+import { replayPendingOperation } from './realOperations.js';
+import { replayPendingOrderItem } from './realOrders.js';
+import { replayPendingArqueo } from './realArqueos.js';
+import { hasSupabase } from './supabase.js';
 
-const TABLE_BY_TYPE = {
-  operacion: 'operaciones',
-  orden: 'ordenes',
-};
-
-// Las credenciales se leen únicamente de import.meta.env. Si faltan, no se
-// intenta ninguna conexión y la cola permanece intacta.
-export function getSupabaseConfig() {
-  const env = import.meta.env || {};
-  const url = typeof env.VITE_SUPABASE_URL === 'string' ? env.VITE_SUPABASE_URL.trim() : '';
-  const anonKey =
-    typeof env.VITE_SUPABASE_ANON_KEY === 'string'
-      ? env.VITE_SUPABASE_ANON_KEY.trim()
-      : '';
-
-  if (!url || !anonKey) return null;
-
-  return {
-    url: url.replace(/\/+$/, ''),
-    anonKey,
-  };
-}
-
-function buildPayload(item) {
-  return {
-    ...item.data,
-    id: item.data.id,
-  };
-}
-
-async function sendQueueItem(item, config) {
-  const table = TABLE_BY_TYPE[item.type];
-
-  if (!table) {
-    throw new Error(`Tipo de pendiente desconocido: ${item.type}`);
+// Sincronización real: los pendientes se reenvían por las RPC de Supabase,
+// nunca escribiendo directo en las tablas. Las RPC son idempotentes por
+// id: reintentar un pendiente nunca lo duplica.
+// Las órdenes locales viejas (tipo 'orden', del sistema de ejemplo) aún no
+// tienen RPC de reenvío: quedan pendientes y se avisa, no se borran ni se
+// inventa un envío por REST que la base rechazaría.
+async function sendQueueItem(item) {
+  if (item.type === 'operacion') {
+    return replayPendingOperation(item);
   }
 
-  const response = await fetch(`${config.url}/rest/v1/${table}?on_conflict=id`, {
-    method: 'POST',
-    headers: {
-      apikey: config.anonKey,
-      Authorization: `Bearer ${config.anonKey}`,
-      'Content-Type': 'application/json',
-      // El id local es la clave de idempotencia: si ya existe, se actualiza,
-      // nunca se inserta un duplicado.
-      Prefer: 'resolution=merge-duplicates,return=minimal',
-    },
-    body: JSON.stringify(buildPayload(item)),
-  });
-
-  if (!response.ok) {
-    let detail = '';
-
-    try {
-      detail = await response.text();
-    } catch {
-      // Sin cuerpo de respuesta legible; basta con el código HTTP.
-    }
-
-    const suffix = detail ? `: ${detail.slice(0, 160)}` : '';
-    throw new Error(`HTTP ${response.status}${suffix}`);
+  if (
+    item.type === 'orden_crear' ||
+    item.type === 'orden_confirmar' ||
+    item.type === 'orden_fallida' ||
+    item.type === 'orden_cancelar' ||
+    item.type === 'solicitud_fondo' ||
+    item.type === 'resolver_fondo'
+  ) {
+    return replayPendingOrderItem(item);
   }
+
+  if (item.type === 'arqueo') {
+    return replayPendingArqueo(item);
+  }
+
+  throw new Error(
+    'Este pendiente es de una orden local de ejemplo y aún no se puede sincronizar con la nube. Sigue guardado, no se pierde.',
+  );
 }
 
 async function runSync() {
   const queue = loadSyncQueue();
-  const config = getSupabaseConfig();
 
-  if (!config) {
+  if (!hasSupabase) {
     return {
       configured: false,
       queue,
@@ -85,8 +55,6 @@ async function runSync() {
     };
   }
 
-  // Se captura la lista de pendientes de este intento. Los ítems que ya están
-  // sincronizados nunca entran aquí y, por tanto, no se vuelven a enviar.
   const pendingIds = queue
     .filter((item) => item.status === SYNC_STATUS.PENDING)
     .map((item) => item.id);
@@ -96,21 +64,22 @@ async function runSync() {
   let failed = 0;
 
   for (const itemId of pendingIds) {
-    // Se relee la cola por si el ítem cambió de estado entre envíos.
     const current = loadSyncQueue().find((item) => item.id === itemId);
 
     if (!current || current.status !== SYNC_STATUS.PENDING) continue;
 
     try {
-      await sendQueueItem(current, config);
+      await sendQueueItem(current);
       markItemSynced(itemId);
       synced += 1;
     } catch (error) {
       const message = error && error.message ? error.message : 'No se pudo sincronizar.';
 
-      // Si el ítem no tiene datos utilizables se marca error; un fallo de red o
-      // del servidor deja el ítem pendiente con el error para poder reintentar.
-      if (!current.data || !current.data.id || !TABLE_BY_TYPE[current.type]) {
+      // Las órdenes locales viejas no son un error de red: se dejan
+      // pendientes con su mensaje, sin marcarlas como error definitivo.
+      if (current.type === 'orden') {
+        markItemPendingWithError(itemId, message);
+      } else if (!current.data || !current.data.id) {
         markItemAsError(itemId, message);
       } else {
         markItemPendingWithError(itemId, message);

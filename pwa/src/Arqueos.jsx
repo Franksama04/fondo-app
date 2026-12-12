@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { buildPeriodReports, parseAmountToCents } from './arqueos.js';
+import { fetchBalances, fetchMonedas } from './realData.js';
 import {
-  buildPeriodReports,
-  createArqueo,
-  loadArqueos,
-  loadArqueosSnapshot,
-} from './arqueos.js';
+  buildArqueoPayload,
+  fetchRealArqueos,
+  fetchRealPeriodData,
+  groupArqueosByClose,
+  submitRealArqueo,
+} from './realArqueos.js';
+import { countPendingItems, loadSyncQueue } from './syncQueue.js';
+import { isOnline, useOnlineStatus } from './useOnline.js';
 
 const numberFormatter = new Intl.NumberFormat('es-ES', {
   useGrouping: false,
@@ -52,7 +57,7 @@ function ArqueoHistoryItem({ arqueo }) {
     <li className="arqueo-item">
       <div className="arqueo-item-top">
         <div>
-          <strong className="arqueo-item-boss">Jefe: {arqueo.boss}</strong>
+          <strong className="arqueo-item-boss">Cierre de caja</strong>
           <time className="arqueo-item-date" dateTime={arqueo.createdAt}>
             {formatDate(arqueo.createdAt)}
           </time>
@@ -61,31 +66,60 @@ function ArqueoHistoryItem({ arqueo }) {
       </div>
 
       <div className="arqueo-money-grid">
-        <div className="arqueo-money">
-          <span className="arqueo-money-label">Esperado USD</span>
-          <strong>{formatMoney(arqueo.expectedUsdCents, 'USD')}</strong>
-        </div>
-        <div className="arqueo-money">
-          <span className="arqueo-money-label">Contado USD</span>
-          <strong>{formatMoney(arqueo.countedUsdCents, 'USD')}</strong>
-        </div>
-        <div className="arqueo-money">
-          <span className="arqueo-money-label">Esperado CUP</span>
-          <strong>{formatMoney(arqueo.expectedCupCents, 'CUP')}</strong>
-        </div>
-        <div className="arqueo-money">
-          <span className="arqueo-money-label">Contado CUP</span>
-          <strong>{formatMoney(arqueo.countedCupCents, 'CUP')}</strong>
-        </div>
+        {arqueo.hasUsd && (
+          <>
+            <div className="arqueo-money">
+              <span className="arqueo-money-label">Esperado USD</span>
+              <strong>{formatMoney(arqueo.expectedUsdCents, 'USD')}</strong>
+            </div>
+            <div className="arqueo-money">
+              <span className="arqueo-money-label">Contado USD</span>
+              <strong>{formatMoney(arqueo.countedUsdCents, 'USD')}</strong>
+            </div>
+          </>
+        )}
+        {arqueo.hasCup && (
+          <>
+            <div className="arqueo-money">
+              <span className="arqueo-money-label">Esperado CUP</span>
+              <strong>{formatMoney(arqueo.expectedCupCents, 'CUP')}</strong>
+            </div>
+            <div className="arqueo-money">
+              <span className="arqueo-money-label">Contado CUP</span>
+              <strong>{formatMoney(arqueo.countedCupCents, 'CUP')}</strong>
+            </div>
+          </>
+        )}
+        {arqueo.hasEur && (
+          <>
+            <div className="arqueo-money">
+              <span className="arqueo-money-label">Esperado EUR</span>
+              <strong>{formatMoney(arqueo.expectedEurCents, 'EUR')}</strong>
+            </div>
+            <div className="arqueo-money">
+              <span className="arqueo-money-label">Contado EUR</span>
+              <strong>{formatMoney(arqueo.countedEurCents, 'EUR')}</strong>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="arqueo-differences">
-        <span className={differenceClass(arqueo.differenceUsdCents)}>
-          {describeDifference(arqueo.differenceUsdCents, 'USD')}
-        </span>
-        <span className={differenceClass(arqueo.differenceCupCents)}>
-          {describeDifference(arqueo.differenceCupCents, 'CUP')}
-        </span>
+        {arqueo.hasUsd && (
+          <span className={differenceClass(arqueo.differenceUsdCents)}>
+            {describeDifference(arqueo.differenceUsdCents, 'USD')}
+          </span>
+        )}
+        {arqueo.hasCup && (
+          <span className={differenceClass(arqueo.differenceCupCents)}>
+            {describeDifference(arqueo.differenceCupCents, 'CUP')}
+          </span>
+        )}
+        {arqueo.hasEur && (
+          <span className={differenceClass(arqueo.differenceEurCents)}>
+            {describeDifference(arqueo.differenceEurCents, 'EUR')}
+          </span>
+        )}
       </div>
 
       {arqueo.note && <p className="arqueo-note">Nota: {arqueo.note}</p>}
@@ -154,39 +188,153 @@ function PeriodReport({ report }) {
   );
 }
 
+// Arqueos REALES (Supabase, RPC registrar_arqueo). Cierre de caja cuando el
+// jefe quiera: no es diario, no es obligatorio, no bloquea nada. Compara el
+// efectivo contado con el saldo del libro y guarda la diferencia en la
+// base. El jefe arquea la caja central; el trabajador, solo su propia caja.
+// Sin conexión, el arqueo queda pendiente y se envía solo al reconectar.
 export default function Arqueos({ session, onBack }) {
-  const [snapshot] = useState(() => loadArqueosSnapshot());
-  const [arqueos, setArqueos] = useState(snapshot.arqueos);
+  const online = useOnlineStatus();
+  const isBoss = session?.role === 'jefe';
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [monedas, setMonedas] = useState([]);
+  const [balances, setBalances] = useState([]);
+  const [closes, setCloses] = useState([]);
+  const [periodData, setPeriodData] = useState({ operations: [], orders: [], workers: [] });
+  const [pendingCount, setPendingCount] = useState(() => countPendingItems(loadSyncQueue()));
+
   const [countedUsd, setCountedUsd] = useState('');
   const [countedCup, setCountedCup] = useState('');
+  const [countedEur, setCountedEur] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState(null);
+  const [success, setSuccess] = useState('');
+  const [working, setWorking] = useState(false);
 
-  const { balances, operations, orders, workers } = snapshot;
-  const history = [...arqueos].reverse();
-  const periodReports = [...buildPeriodReports({ arqueos, operations, orders, workers })].reverse();
+  async function reload() {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [loadedMonedas, loadedBalances, loadedArqueos, loadedPeriod] = await Promise.all([
+        fetchMonedas(),
+        fetchBalances(),
+        fetchRealArqueos(),
+        fetchRealPeriodData(session),
+      ]);
+      setMonedas(loadedMonedas);
+      setBalances(loadedBalances);
+      setCloses(groupArqueosByClose(loadedArqueos));
+      setPeriodData(loadedPeriod);
+    } catch (loadErr) {
+      setLoadError(loadErr.message || 'No se pudieron cargar los arqueos.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
-  function handleSubmit(event) {
+  useEffect(() => {
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    setPendingCount(countPendingItems(loadSyncQueue()));
+  }, [online, success]);
+
+  const myBalances = balances.filter((b) => {
+    if (isBoss) return b.tipo === 'central';
+    return b.trabajador_id === session?.userId;
+  });
+  const expectedByCode = new Map(myBalances.map((b) => [b.moneda_codigo, b.saldo]));
+  const monedaByCode = new Map(monedas.map((m) => [m.codigo, m]));
+
+  const periodReports = buildPeriodReports({
+    arqueos: closes.map((c) => ({ id: c.id, createdAt: c.createdAt })),
+    operations: periodData.operations,
+    orders: periodData.orders,
+    workers: periodData.workers,
+  });
+
+  async function handleSubmit(event) {
     event.preventDefault();
 
-    try {
-      const result = createArqueo({
-        boss: session?.phone ?? '',
-        countedUsd,
-        countedCup,
-        note,
-      });
+    // Solo se arquean las monedas con un monto escrito; vacío = no se toca.
+    const entries = [];
+    for (const [code, raw] of [
+      ['USD', countedUsd],
+      ['CUP', countedCup],
+      ['EUR', countedEur],
+    ]) {
+      if (String(raw || '').trim() === '') continue;
+      const cents = parseAmountToCents(raw);
+      if (cents === null) {
+        setError(`El efectivo contado en ${code} debe ser un monto válido (máximo dos decimales).`);
+        return;
+      }
+      const moneda = monedaByCode.get(code);
+      if (!moneda) {
+        setError(`No existe la moneda ${code} en tu fondo.`);
+        return;
+      }
+      entries.push({ code, moneda, cents });
+    }
 
-      setArqueos(loadArqueos());
+    if (entries.length === 0) {
+      setError('Escribe al menos el efectivo contado en una moneda.');
+      return;
+    }
+
+    setError('');
+    setSuccess('');
+    setWorking(true);
+
+    // Un solo momento de cierre para todas las monedas del formulario.
+    const ocurrioEn = new Date().toISOString();
+    const results = [];
+    let anyPending = false;
+
+    try {
+      for (const entry of entries) {
+        const payload = buildArqueoPayload({
+          trabajadorId: isBoss ? null : session?.userId,
+          monedaId: entry.moneda.id,
+          contadoCents: entry.cents,
+          nota: note,
+        });
+        payload.ocurrio_en = ocurrioEn;
+        const result = await submitRealArqueo(payload);
+        if (!result.enviado) anyPending = true;
+        results.push({ ...entry, resultado: result.resultado || null });
+      }
+
+      if (anyPending) {
+        setSuccess(
+          'Sin conexión: el arqueo quedó pendiente en este dispositivo y se enviará solo cuando vuelva internet.',
+        );
+      } else {
+        const parts = results.map((r) => {
+          const diff = r.resultado?.diferencia;
+          const expected = expectedByCode.get(r.code) ?? 0;
+          const diffText =
+            typeof diff === 'number' ? describeDifference(diff, r.code) : 'sin diferencia calculada';
+          return `${r.code}: esperado ${formatMoney(expected, r.code)}, contado ${formatMoney(r.cents, r.code)} (${diffText})`;
+        });
+        setSuccess(`Caja cerrada. ${parts.join(' · ')}. Puedes seguir operando.`);
+      }
+
       setCountedUsd('');
       setCountedCup('');
+      setCountedEur('');
       setNote('');
-      setError('');
-      setSuccess(result.arqueo);
-    } catch (arqueoError) {
-      setSuccess(null);
-      setError(arqueoError.message || 'No se pudo cerrar la caja.');
+      setPendingCount(countPendingItems(loadSyncQueue()));
+      await reload();
+    } catch (submitError) {
+      setSuccess('');
+      setError(submitError.message || 'No se pudo cerrar la caja.');
+    } finally {
+      setWorking(false);
     }
   }
 
@@ -198,6 +346,7 @@ export default function Arqueos({ session, onBack }) {
           <h1 id="arqueos-title">Arqueos</h1>
           <p className="hint">
             Cierre de caja cuando el jefe quiera. No es obligatorio ni bloquea el resto de la app.
+            {isBoss ? ' Se arquea la caja central.' : ' Se arquea tu propia caja.'}
           </p>
         </div>
         <button className="btn btn-secondary btn-small" type="button" onClick={onBack}>
@@ -205,123 +354,170 @@ export default function Arqueos({ session, onBack }) {
         </button>
       </div>
 
-      <section className="balances" aria-label="Efectivo esperado según operaciones y órdenes">
-        <div className="balance">
-          <span className="balance-label">Esperado USD</span>
-          <strong className="balance-value">{formatMoney(balances.usdCents, 'USD')}</strong>
-        </div>
-        <div className="balance">
-          <span className="balance-label">Esperado CUP</span>
-          <strong className="balance-value">{formatMoney(balances.cupCents, 'CUP')}</strong>
-        </div>
-      </section>
-      <p className="hint balances-hint">
-        Calculado con los saldos locales que dejan las operaciones y las órdenes entregadas.
-      </p>
-
-      <form className="login-form arqueo-form" onSubmit={handleSubmit} noValidate>
-        <p className="arqueo-boss">
-          Jefe de la sesión: <strong>{session?.phone ?? '—'}</strong>
+      {!online && (
+        <p className="connection-note" role="status">
+          Sin conexión ahora mismo: el arqueo quedará pendiente y se enviará solo cuando vuelva
+          internet. Nada se pierde.
         </p>
-
-        <div className="field">
-          <label htmlFor="arqueo-usd">Efectivo contado en USD</label>
-          <input
-            id="arqueo-usd"
-            name="arqueo-usd"
-            type="text"
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="Ej. 985.50"
-            value={countedUsd}
-            aria-describedby="arqueo-usd-hint"
-            onChange={(event) => {
-              setCountedUsd(event.target.value);
-              setError('');
-              setSuccess(null);
-            }}
-          />
-          <small id="arqueo-usd-hint">Máximo dos decimales. Se guarda en centavos enteros.</small>
-        </div>
-
-        <div className="field">
-          <label htmlFor="arqueo-cup">Efectivo contado en CUP</label>
-          <input
-            id="arqueo-cup"
-            name="arqueo-cup"
-            type="text"
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="Ej. 12500"
-            value={countedCup}
-            aria-describedby="arqueo-cup-hint"
-            onChange={(event) => {
-              setCountedCup(event.target.value);
-              setError('');
-              setSuccess(null);
-            }}
-          />
-          <small id="arqueo-cup-hint">Máximo dos decimales. Se guarda en centavos enteros.</small>
-        </div>
-
-        <div className="field">
-          <label htmlFor="arqueo-note">Nota (opcional)</label>
-          <textarea
-            id="arqueo-note"
-            name="arqueo-note"
-            rows={2}
-            placeholder="Ej. Faltante revisado con el turno de la mañana"
-            value={note}
-            onChange={(event) => {
-              setNote(event.target.value);
-              setError('');
-              setSuccess(null);
-            }}
-          />
-        </div>
-
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-
-        {success && (
-          <p className="form-success" role="status">
-            Caja cerrada. {describeDifference(success.differenceUsdCents, 'USD')} ·{' '}
-            {describeDifference(success.differenceCupCents, 'CUP')}. Puedes seguir operando.
-          </p>
-        )}
-
-        <button className="btn" type="submit">
-          Cerrar caja
-        </button>
-      </form>
-
-      <section className="arqueo-history" aria-labelledby="arqueo-history-title">
-        <h2 id="arqueo-history-title">Arqueos registrados</h2>
-        {history.length === 0 ? (
-          <p className="hint">Aún no hay cierres de caja.</p>
-        ) : (
-          <ul>
-            {history.map((arqueo) => (
-              <ArqueoHistoryItem key={arqueo.id} arqueo={arqueo} />
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="period-reports" aria-labelledby="period-reports-title">
-        <h2 id="period-reports-title">Reportes por periodo</h2>
-        <p className="hint">
-          Cada periodo va de un cierre de caja al siguiente. El último tramo sigue abierto.
+      )}
+      {online && pendingCount > 0 && (
+        <p className="hint" role="status">
+          Tienes {pendingCount} pendiente(s) de sincronizar. Ve a Sincronización para enviarlos.
         </p>
-        <ul>
-          {periodReports.map((report) => (
-            <PeriodReport key={report.id} report={report} />
-          ))}
-        </ul>
-      </section>
+      )}
+
+      {loading ? (
+        <p className="hint">Cargando arqueos…</p>
+      ) : loadError ? (
+        <p className="form-error" role="alert">
+          {loadError}
+        </p>
+      ) : (
+        <>
+          <section className="balances" aria-label="Efectivo esperado según el libro">
+            {myBalances.length === 0 ? (
+              <p className="hint">No hay saldos visibles todavía.</p>
+            ) : (
+              myBalances.map((balance) => (
+                <div className="balance" key={balance.cuenta_id}>
+                  <span className="balance-label">Esperado {balance.moneda_codigo}</span>
+                  <strong className="balance-value">
+                    {formatMoney(balance.saldo, balance.moneda_codigo)}
+                  </strong>
+                </div>
+              ))
+            )}
+          </section>
+          <p className="hint balances-hint">
+            Saldos reales de Supabase. El arqueo compara lo contado con estos saldos.
+          </p>
+
+          <form className="login-form arqueo-form" onSubmit={handleSubmit} noValidate>
+            <p className="arqueo-boss">
+              {isBoss ? 'Jefe: ' : 'Trabajador: '}
+              <strong>{session?.nombre || session?.email || session?.phone || '—'}</strong>
+            </p>
+
+            <div className="field">
+              <label htmlFor="arqueo-usd">Efectivo contado en USD</label>
+              <input
+                id="arqueo-usd"
+                name="arqueo-usd"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="Ej. 985.50"
+                value={countedUsd}
+                aria-describedby="arqueo-usd-hint"
+                onChange={(event) => {
+                  setCountedUsd(event.target.value);
+                  setError('');
+                  setSuccess('');
+                }}
+              />
+              <small id="arqueo-usd-hint">Vacío = no se arquea USD. Máximo dos decimales.</small>
+            </div>
+
+            <div className="field">
+              <label htmlFor="arqueo-cup">Efectivo contado en CUP</label>
+              <input
+                id="arqueo-cup"
+                name="arqueo-cup"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="Ej. 12500"
+                value={countedCup}
+                aria-describedby="arqueo-cup-hint"
+                onChange={(event) => {
+                  setCountedCup(event.target.value);
+                  setError('');
+                  setSuccess('');
+                }}
+              />
+              <small id="arqueo-cup-hint">Vacío = no se arquea CUP. Máximo dos decimales.</small>
+            </div>
+
+            <div className="field">
+              <label htmlFor="arqueo-eur">Efectivo contado en EUR</label>
+              <input
+                id="arqueo-eur"
+                name="arqueo-eur"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="Ej. 120"
+                value={countedEur}
+                aria-describedby="arqueo-eur-hint"
+                onChange={(event) => {
+                  setCountedEur(event.target.value);
+                  setError('');
+                  setSuccess('');
+                }}
+              />
+              <small id="arqueo-eur-hint">Vacío = no se arquea EUR. Máximo dos decimales.</small>
+            </div>
+
+            <div className="field">
+              <label htmlFor="arqueo-note">Nota (opcional)</label>
+              <textarea
+                id="arqueo-note"
+                name="arqueo-note"
+                rows={2}
+                placeholder="Ej. Faltante revisado con el turno de la mañana"
+                value={note}
+                onChange={(event) => {
+                  setNote(event.target.value);
+                  setError('');
+                  setSuccess('');
+                }}
+              />
+            </div>
+
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+
+            {success && (
+              <p className="form-success" role="status">
+                {success}
+              </p>
+            )}
+
+            <button className="btn" type="submit" disabled={working}>
+              {working ? 'Guardando…' : isOnline() ? 'Cerrar caja' : 'Guardar pendiente (sin conexión)'}
+            </button>
+          </form>
+
+          <section className="arqueo-history" aria-labelledby="arqueo-history-title">
+            <h2 id="arqueo-history-title">Arqueos registrados</h2>
+            {closes.length === 0 ? (
+              <p className="hint">Aún no hay cierres de caja.</p>
+            ) : (
+              <ul>
+                {closes.map((arqueo) => (
+                  <ArqueoHistoryItem key={arqueo.id} arqueo={arqueo} />
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="period-reports" aria-labelledby="period-reports-title">
+            <h2 id="period-reports-title">Reportes por periodo</h2>
+            <p className="hint">
+              Cada periodo va de un cierre de caja al siguiente. El último tramo sigue abierto.
+              Datos reales de operaciones y órdenes.
+            </p>
+            <ul>
+              {periodReports.map((report) => (
+                <PeriodReport key={report.id} report={report} />
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
     </section>
   );
 }

@@ -1,101 +1,198 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { parseMoneyToCents } from './caja.js';
+import { fetchBalances, fetchMonedas } from './realData.js';
 import {
-  cancelOrder,
-  confirmDelivery,
-  createOrder,
-  failOrder,
-  loadOrders,
-  loadWorkerFunds,
-} from './orders.js';
-import { loadBalances } from './operations.js';
-import { loadWorkers } from './workers.js';
+  buildCancelPayload,
+  buildConfirmPayload,
+  buildCreateOrderPayload,
+  buildFailPayload,
+  buildResolverPayload,
+  buildSolicitudPayload,
+  fetchRealOrders,
+  fetchRealWorkers,
+  fetchSolicitudes,
+  formatOrderMoney,
+  loadDeliveryReceipts,
+  saveDeliveryReceipt,
+  submitCancelOrder,
+  submitConfirmOrder,
+  submitCreateOrder,
+  submitFailOrder,
+  submitResolverFondo,
+  submitSolicitudFondo,
+} from './realOrders.js';
+import { countPendingItems, loadSyncQueue } from './syncQueue.js';
+import { isOnline, useOnlineStatus } from './useOnline.js';
+
+// Órdenes REALES (Supabase, migración 0006). Del jefe al trabajador:
+// el jefe crea la orden para un trabajador concreto; el trabajador la ve,
+// la entrega (con resumen) o la marca "No se pudo" (con motivo); solo el
+// jefe cancela mientras sigue pendiente. Sin comisiones, nunca: el dinero
+// sale de la caja del trabajador asignado al confirmar la entrega, y si
+// la orden falla o se cancela no se mueve nada.
+// Sin conexión, cada acción queda en la cola y se envía sola al reconectar.
 
 const STATUS_LABELS = {
-  pending: 'Pendiente',
-  delivered: 'Entregada',
-  failed: 'No se pudo',
-  cancelled: 'Cancelada',
+  pendiente: 'Pendiente',
+  completada: 'Entregada',
+  fallida: 'No se pudo',
+  cancelada: 'Cancelada',
 };
 
-const numberFormatter = new Intl.NumberFormat('es-ES', {
-  useGrouping: false,
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-function formatCents(cents) {
-  return numberFormatter.format(cents / 100);
-}
-
-function formatMoney(cents, currency) {
-  return `${currency} ${formatCents(cents)}`;
-}
-
 function formatDate(value) {
+  if (!value) return '—';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('es-ES');
 }
 
-export default function Orders({ onBack }) {
-  const [workers] = useState(() => loadWorkers());
-  const [workerId, setWorkerId] = useState(() => workers[0]?.id ?? '');
+function currencyOf(order) {
+  const moneda = order?.monedas;
+  if (Array.isArray(moneda)) return moneda[0]?.codigo || '';
+  return moneda?.codigo || '';
+}
+
+export default function Orders({ session, onBack }) {
+  const online = useOnlineStatus();
+  const isBoss = session?.role === 'jefe';
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [monedas, setMonedas] = useState([]);
+  const [workers, setWorkers] = useState([]);
+  const [balances, setBalances] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [solicitudes, setSolicitudes] = useState([]);
+  const [receipts, setReceipts] = useState(() => loadDeliveryReceipts());
+  const [pendingCount, setPendingCount] = useState(() => countPendingItems(loadSyncQueue()));
+
+  const [workerId, setWorkerId] = useState('');
   const [beneficiary, setBeneficiary] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [currency, setCurrency] = useState('USD');
+  const [currency, setCurrency] = useState('');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
-  const [orders, setOrders] = useState(() => loadOrders());
-  const [balances, setBalances] = useState(() => loadBalances());
-  const [workerFunds, setWorkerFunds] = useState(() => loadWorkerFunds());
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
+  const [formWorking, setFormWorking] = useState(false);
+
   const [feedback, setFeedback] = useState(null);
   const [action, setAction] = useState(null);
   const [actionText, setActionText] = useState('');
   const [actionError, setActionError] = useState('');
+  const [actionWorking, setActionWorking] = useState(false);
+  // Cuando confirmar falla por fondo, se ofrece pedir fondo por esa orden.
+  const [fundOffer, setFundOffer] = useState(null);
 
-  const selectedWorker = workers.find((worker) => worker.id === workerId) || null;
-  const selectedFund = selectedWorker ? workerFunds[selectedWorker.id] : null;
+  async function reload() {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [loadedMonedas, loadedBalances, loadedOrders, loadedSolicitudes] = await Promise.all([
+        fetchMonedas(),
+        fetchBalances(),
+        fetchRealOrders(session),
+        fetchSolicitudes(session),
+      ]);
+      setMonedas(loadedMonedas);
+      setBalances(loadedBalances);
+      setOrders(loadedOrders);
+      setSolicitudes(loadedSolicitudes);
+      setCurrency((current) => current || loadedMonedas.find((m) => m.codigo === 'USD')?.id || loadedMonedas[0]?.id || '');
+      if (isBoss) {
+        const loadedWorkers = await fetchRealWorkers(session);
+        setWorkers(loadedWorkers);
+        setWorkerId((current) => current || loadedWorkers[0]?.id || '');
+      }
+    } catch (loadErr) {
+      setLoadError(loadErr.message || 'No se pudieron cargar las órdenes.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    setPendingCount(countPendingItems(loadSyncQueue()));
+  }, [online, formSuccess, feedback]);
+
+  const selectedWorker = workers.find((w) => w.id === workerId) || null;
+  const selectedMoneda = monedas.find((m) => m.id === currency) || null;
+  const myBalances = balances.filter((b) => {
+    if (isBoss) return b.tipo === 'central';
+    return b.trabajador_id === session?.userId;
+  });
+  const pendingSolicitudes = solicitudes.filter((s) => s.estado === 'pendiente');
 
   function clearFormMessages() {
     setFormError('');
     setFormSuccess('');
   }
 
-  function handleCreate(event) {
+  async function handleCreate(event) {
     event.preventDefault();
+    if (!isBoss) return;
+
+    const parsedCents = parseMoneyToCents(amount);
+    if (!workerId) {
+      setFormError('Selecciona un trabajador.');
+      return;
+    }
+    if (!beneficiary.trim() || !phone.trim() || !address.trim()) {
+      setFormError('Ingresa nombre, teléfono y dirección del beneficiario.');
+      return;
+    }
+    if (!currency) {
+      setFormError('Selecciona la moneda.');
+      return;
+    }
+    if (parsedCents === null) {
+      setFormError('El monto debe ser mayor que 0 (máximo dos decimales).');
+      return;
+    }
+
+    setFormError('');
+    setFormSuccess('');
+    setFormWorking(true);
+
+    const payload = buildCreateOrderPayload({
+      trabajadorId: workerId,
+      monedaId: currency,
+      montoCents: parsedCents,
+      beneficiario: beneficiary,
+      telefono: phone,
+      direccion: address,
+      nota: note,
+    });
+    payload.etiqueta = `${beneficiary.trim()} · ${formatOrderMoney(parsedCents, selectedMoneda?.codigo || '')}`;
 
     try {
-      const result = createOrder({
-        workerId,
-        beneficiary,
-        phone,
-        address,
-        currency,
-        amount,
-        note,
-      });
-
-      setOrders(result.orders);
-      setWorkerFunds(loadWorkerFunds());
-      setBalances(loadBalances());
+      const result = await submitCreateOrder(payload);
       setBeneficiary('');
       setPhone('');
       setAddress('');
       setAmount('');
       setNote('');
-      setFormError('');
-      setFeedback(null);
-      setFormSuccess(
-        `Orden creada para ${result.order.beneficiary}: ${formatMoney(
-          result.order.amountCents,
-          result.order.currency,
-        )}. Queda pendiente, sin comisiones.`,
-      );
+      if (result.enviado) {
+        setFormSuccess(
+          `Orden ${result.resultado?.codigo || ''} creada para ${selectedWorker?.nombre || 'el trabajador'}: ` +
+            `${formatOrderMoney(parsedCents, selectedMoneda?.codigo || '')}. Queda pendiente, sin comisiones.`,
+        );
+      } else {
+        setFormSuccess(
+          'Sin conexión: la orden quedó pendiente en este dispositivo y se enviará sola cuando vuelva internet.',
+        );
+      }
+      setPendingCount(countPendingItems(loadSyncQueue()));
+      await reload();
     } catch (createError) {
-      setFormSuccess('');
       setFormError(createError.message || 'No se pudo crear la orden.');
+    } finally {
+      setFormWorking(false);
     }
   }
 
@@ -104,6 +201,7 @@ export default function Orders({ onBack }) {
     setActionText('');
     setActionError('');
     setFeedback(null);
+    setFundOffer(null);
   }
 
   function closeAction() {
@@ -112,61 +210,134 @@ export default function Orders({ onBack }) {
     setActionError('');
   }
 
-  function handleActionSubmit(event) {
+  async function handleActionSubmit(event) {
     event.preventDefault();
     if (!action) return;
 
     const target = orders.find((order) => order.id === action.orderId);
+    if (!target) return;
+    const label = `${target.beneficiario_nombre} · ${formatOrderMoney(target.monto, currencyOf(target))}`;
+    const text = actionText.trim();
+
+    if (!text) {
+      setActionError(
+        action.type === 'deliver'
+          ? 'Escribe un resumen corto de la entrega.'
+          : 'Escribe el motivo.',
+      );
+      return;
+    }
+
+    setActionError('');
+    setActionWorking(true);
 
     try {
       if (action.type === 'deliver') {
-        const result = confirmDelivery({ orderId: action.orderId, summary: actionText });
-        setOrders(result.orders);
-        setBalances(result.balances);
-        setWorkerFunds(result.workerFunds);
+        const payload = buildConfirmPayload({ ordenId: target.id, etiqueta: `Entrega: ${label}`, resumen: text });
+        const result = await submitConfirmOrder(payload);
+        if (result.enviado) {
+          saveDeliveryReceipt(target.id, text);
+          setReceipts(loadDeliveryReceipts());
+          setFeedback({
+            type: 'success',
+            message: `Entrega confirmada de ${target.beneficiario_nombre}: se descontaron ${formatOrderMoney(target.monto, currencyOf(target))} de la caja del trabajador. Sin comisiones.`,
+          });
+        } else {
+          saveDeliveryReceipt(target.id, text);
+          setReceipts(loadDeliveryReceipts());
+          setFeedback({
+            type: 'success',
+            message: 'Sin conexión: la entrega quedó pendiente y se enviará sola cuando vuelva internet. El resumen ya quedó guardado como comprobante.',
+          });
+        }
+      } else if (action.type === 'fail') {
+        const payload = buildFailPayload({ ordenId: target.id, motivo: text, etiqueta: `No se pudo: ${label}` });
+        const result = await submitFailOrder(payload);
         setFeedback({
           type: 'success',
-          message: `Entrega confirmada${
-            target ? ` de ${target.beneficiary}` : ''
-          }: se descontaron ${formatMoney(
-            target?.amountCents ?? result.order.amountCents,
-            target?.currency ?? result.order.currency,
-          )} del fondo del trabajador y del saldo general. Sin comisiones.`,
+          message: result.enviado
+            ? 'Orden marcada como "No se pudo". No se movió dinero.'
+            : 'Sin conexión: el "No se pudo" quedó pendiente y se enviará solo cuando vuelva internet. No se movió dinero.',
         });
       } else {
-        const result = failOrder({ orderId: action.orderId, reason: actionText });
-        setOrders(result.orders);
+        const payload = buildCancelPayload({ ordenId: target.id, motivo: text, etiqueta: `Cancelar: ${label}` });
+        const result = await submitCancelOrder(payload);
         setFeedback({
           type: 'success',
-          message: 'Orden marcada como "No se pudo". No se movió dinero.',
+          message: result.enviado
+            ? `Orden de ${target.beneficiario_nombre} cancelada. No se movió dinero.`
+            : 'Sin conexión: la cancelación quedó pendiente y se enviará sola cuando vuelva internet. No se movió dinero.',
         });
       }
 
       closeAction();
+      setPendingCount(countPendingItems(loadSyncQueue()));
+      await reload();
     } catch (operationError) {
-      setActionError(operationError.message || 'No se pudo actualizar la orden.');
+      const message = operationError.message || 'No se pudo actualizar la orden.';
+      setActionError(message);
+      // Fondo insuficiente al entregar: ofrecer pedir fondo por esa orden.
+      if (action.type === 'deliver' && message.includes('fondo suficiente')) {
+        setFundOffer(target);
+      }
+    } finally {
+      setActionWorking(false);
     }
   }
 
-  function handleCancel(order) {
+  async function handleRequestFund(order) {
+    setFeedback(null);
+    setFundOffer(null);
+
+    const payload = buildSolicitudPayload({
+      monedaId: order.moneda_id,
+      montoCents: order.monto,
+      nota: `Para entregar la orden ${order.codigo || ''} a ${order.beneficiario_nombre}.`,
+      etiqueta: `Pedir fondo: ${formatOrderMoney(order.monto, currencyOf(order))}`,
+    });
+
     try {
-      // En esta rebanada el usuario que entró con login es el jefe.
-      const result = cancelOrder({ orderId: order.id, isBoss: true });
-      setOrders(result.orders);
-      closeAction();
+      const result = await submitSolicitudFondo(payload);
       setFeedback({
         type: 'success',
-        message: `Orden de ${order.beneficiary} cancelada. No se movió dinero.`,
+        message: result.enviado
+          ? 'Fondo solicitado al jefe. Cuando lo apruebe, podrás confirmar la entrega.'
+          : 'Sin conexión: la solicitud de fondo quedó pendiente y se enviará sola cuando vuelva internet.',
       });
-    } catch (cancelError) {
-      setFeedback({
-        type: 'error',
-        message: cancelError.message || 'No se pudo cancelar la orden.',
-      });
+      await reload();
+    } catch (requestError) {
+      setFeedback({ type: 'error', message: requestError.message || 'No se pudo solicitar fondo.' });
     }
   }
 
-  const visibleOrders = [...orders].reverse();
+  async function handleResolve(solicitud, aprobar) {
+    setFeedback(null);
+
+    const payload = buildResolverPayload({
+      solicitudId: solicitud.id,
+      aprobar,
+      montoCents: solicitud.monto,
+      respuesta: aprobar ? 'Fondo aprobado' : 'Fondo rechazado',
+      etiqueta: `${aprobar ? 'Aprobar' : 'Rechazar'} fondo: ${formatOrderMoney(solicitud.monto, currencyOf(solicitud))}`,
+    });
+
+    try {
+      const result = await submitResolverFondo(payload);
+      setFeedback({
+        type: 'success',
+        message: result.enviado
+          ? aprobar
+            ? 'Fondo aprobado: el dinero ya está en la caja del trabajador.'
+            : 'Solicitud rechazada.'
+          : 'Sin conexión: la respuesta quedó pendiente y se enviará sola cuando vuelva internet.',
+      });
+      await reload();
+    } catch (resolveError) {
+      setFeedback({ type: 'error', message: resolveError.message || 'No se pudo resolver la solicitud.' });
+    }
+  }
+
+  const visibleOrders = [...orders];
 
   return (
     <section className="card orders" aria-labelledby="orders-title">
@@ -175,7 +346,8 @@ export default function Orders({ onBack }) {
           <p className="brand">FONDO</p>
           <h1 id="orders-title">Órdenes</h1>
           <p className="hint">
-            Remesas locales. El dinero sale del fondo del trabajador asignado. Sin comisiones.
+            Del jefe al trabajador. El dinero sale de la caja del trabajador asignado al confirmar
+            la entrega. Sin comisiones.
           </p>
         </div>
         <button className="btn btn-secondary btn-small" type="button" onClick={onBack}>
@@ -183,324 +355,425 @@ export default function Orders({ onBack }) {
         </button>
       </div>
 
-      <section className="balances" aria-label="Saldos generales actuales">
-        <div className="balance">
-          <span className="balance-label">Saldo general USD</span>
-          <strong className="balance-value">{formatMoney(balances.usdCents, 'USD')}</strong>
-        </div>
-        <div className="balance">
-          <span className="balance-label">Saldo general CUP</span>
-          <strong className="balance-value">{formatMoney(balances.cupCents, 'CUP')}</strong>
-        </div>
-      </section>
-
-      {feedback && (
-        <p
-          className={feedback.type === 'error' ? 'form-error feedback' : 'form-success feedback'}
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-        >
-          {feedback.message}
+      {!online && (
+        <p className="connection-note" role="status">
+          Sin conexión ahora mismo: lo que registres quedará pendiente en este
+          dispositivo y se enviará solo cuando vuelva internet. Nada se pierde.
+        </p>
+      )}
+      {online && pendingCount > 0 && (
+        <p className="hint" role="status">
+          Tienes {pendingCount} pendiente(s) de sincronizar. Ve a Sincronización para enviarlos.
         </p>
       )}
 
-      <form className="login-form order-form" onSubmit={handleCreate} noValidate>
-        <div className="field">
-          <label htmlFor="order-worker">Trabajador</label>
-          <select
-            id="order-worker"
-            name="order-worker"
-            value={workerId}
-            disabled={workers.length === 0}
-            aria-describedby="order-worker-hint"
-            onChange={(event) => {
-              setWorkerId(event.target.value);
-              clearFormMessages();
-            }}
-          >
-            {workers.length === 0 ? (
-              <option value="">Sin trabajadores</option>
+      {loading ? (
+        <p className="hint">Cargando órdenes reales…</p>
+      ) : loadError ? (
+        <p className="form-error" role="alert">
+          {loadError}
+        </p>
+      ) : (
+        <>
+          <section className="balances" aria-label="Saldos reales actuales">
+            {myBalances.length === 0 ? (
+              <p className="hint">No hay saldos visibles todavía.</p>
             ) : (
-              workers.map((worker) => (
-                <option key={worker.id} value={worker.id}>
-                  {worker.name} · {worker.phone}
-                </option>
+              myBalances.map((balance) => (
+                <div className="balance" key={balance.cuenta_id}>
+                  <span className="balance-label">Saldo {balance.moneda_codigo}</span>
+                  <strong className="balance-value">
+                    {formatOrderMoney(balance.saldo, balance.moneda_codigo)}
+                  </strong>
+                </div>
               ))
             )}
-          </select>
-          <small id="order-worker-hint">
-            {workers.length === 0
-              ? 'Crea primero un trabajador en la pantalla Trabajadores.'
-              : 'El monto se descuenta de su fondo al confirmar la entrega.'}
-          </small>
-        </div>
+          </section>
 
-        <div className="field">
-          <label htmlFor="order-beneficiary">Beneficiario</label>
-          <input
-            id="order-beneficiary"
-            name="order-beneficiary"
-            type="text"
-            autoComplete="name"
-            placeholder="Nombre y apellidos"
-            value={beneficiary}
-            onChange={(event) => {
-              setBeneficiary(event.target.value);
-              clearFormMessages();
-            }}
-          />
-        </div>
+          {feedback && (
+            <p
+              className={feedback.type === 'error' ? 'form-error feedback' : 'form-success feedback'}
+              role={feedback.type === 'error' ? 'alert' : 'status'}
+            >
+              {feedback.message}
+            </p>
+          )}
 
-        <div className="field">
-          <label htmlFor="order-phone">Teléfono del beneficiario</label>
-          <input
-            id="order-phone"
-            name="order-phone"
-            type="tel"
-            inputMode="tel"
-            autoComplete="tel"
-            placeholder="Teléfono de contacto"
-            value={phone}
-            onChange={(event) => {
-              setPhone(event.target.value);
-              clearFormMessages();
-            }}
-          />
-        </div>
+          {isBoss && (
+            <form className="login-form order-form" onSubmit={handleCreate} noValidate>
+              <div className="field">
+                <label htmlFor="order-worker">Trabajador</label>
+                <select
+                  id="order-worker"
+                  name="order-worker"
+                  value={workerId}
+                  disabled={workers.length === 0}
+                  onChange={(event) => {
+                    setWorkerId(event.target.value);
+                    clearFormMessages();
+                  }}
+                >
+                  {workers.length === 0 ? (
+                    <option value="">Sin trabajadores</option>
+                  ) : (
+                    workers.map((worker) => (
+                      <option key={worker.id} value={worker.id}>
+                        {worker.nombre} · {worker.telefono}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <small>
+                  {workers.length === 0
+                    ? 'Invita primero un trabajador en la pantalla Trabajadores.'
+                    : 'El monto se descuenta de su caja al confirmar la entrega.'}
+                </small>
+              </div>
 
-        <div className="field">
-          <label htmlFor="order-address">Dirección</label>
-          <input
-            id="order-address"
-            name="order-address"
-            type="text"
-            autoComplete="street-address"
-            placeholder="Calle, número, municipio"
-            value={address}
-            onChange={(event) => {
-              setAddress(event.target.value);
-              clearFormMessages();
-            }}
-          />
-        </div>
+              <div className="field">
+                <label htmlFor="order-beneficiary">Beneficiario</label>
+                <input
+                  id="order-beneficiary"
+                  name="order-beneficiary"
+                  type="text"
+                  autoComplete="name"
+                  placeholder="Nombre y apellidos"
+                  value={beneficiary}
+                  onChange={(event) => {
+                    setBeneficiary(event.target.value);
+                    clearFormMessages();
+                  }}
+                />
+              </div>
 
-        <div className="field">
-          <label htmlFor="order-currency">Moneda</label>
-          <select
-            id="order-currency"
-            name="order-currency"
-            value={currency}
-            onChange={(event) => {
-              setCurrency(event.target.value);
-              clearFormMessages();
-            }}
-          >
-            <option value="USD">USD</option>
-            <option value="CUP">CUP</option>
-          </select>
-        </div>
+              <div className="field">
+                <label htmlFor="order-phone">Teléfono del beneficiario</label>
+                <input
+                  id="order-phone"
+                  name="order-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="Teléfono de contacto"
+                  value={phone}
+                  onChange={(event) => {
+                    setPhone(event.target.value);
+                    clearFormMessages();
+                  }}
+                />
+              </div>
 
-        <div className="field">
-          <label htmlFor="order-amount">Monto en {currency}</label>
-          <input
-            id="order-amount"
-            name="order-amount"
-            type="text"
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="Ej. 100"
-            value={amount}
-            aria-describedby="order-amount-hint"
-            onChange={(event) => {
-              setAmount(event.target.value);
-              clearFormMessages();
-            }}
-          />
-          <small id="order-amount-hint">
-            Máximo dos decimales. Sin comisiones.
-            {selectedFund
-              ? ` Fondo del trabajador: USD ${formatCents(
-                  selectedFund.usdCents,
-                )} · CUP ${formatCents(selectedFund.cupCents)}.`
-              : ''}
-          </small>
-        </div>
+              <div className="field">
+                <label htmlFor="order-address">Dirección</label>
+                <input
+                  id="order-address"
+                  name="order-address"
+                  type="text"
+                  autoComplete="street-address"
+                  placeholder="Calle, número, municipio"
+                  value={address}
+                  onChange={(event) => {
+                    setAddress(event.target.value);
+                    clearFormMessages();
+                  }}
+                />
+              </div>
 
-        <div className="field">
-          <label htmlFor="order-note">Nota (opcional)</label>
-          <textarea
-            id="order-note"
-            name="order-note"
-            rows={2}
-            placeholder="Detalles para la entrega"
-            value={note}
-            onChange={(event) => {
-              setNote(event.target.value);
-              clearFormMessages();
-            }}
-          />
-        </div>
+              <div className="field">
+                <label htmlFor="order-currency">Moneda</label>
+                <select
+                  id="order-currency"
+                  name="order-currency"
+                  value={currency}
+                  onChange={(event) => {
+                    setCurrency(event.target.value);
+                    clearFormMessages();
+                  }}
+                >
+                  {monedas.map((moneda) => (
+                    <option key={moneda.id} value={moneda.id}>
+                      {moneda.codigo} — {moneda.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        {formError && (
-          <p className="form-error" role="alert">
-            {formError}
-          </p>
-        )}
+              <div className="field">
+                <label htmlFor="order-amount">Monto en {selectedMoneda?.codigo || 'moneda'}</label>
+                <input
+                  id="order-amount"
+                  name="order-amount"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="Ej. 100"
+                  value={amount}
+                  onChange={(event) => {
+                    setAmount(event.target.value);
+                    clearFormMessages();
+                  }}
+                />
+                <small>Máximo dos decimales. Sin comisiones.</small>
+              </div>
 
-        {formSuccess && (
-          <p className="form-success" role="status">
-            {formSuccess}
-          </p>
-        )}
+              <div className="field">
+                <label htmlFor="order-note">Nota (opcional)</label>
+                <textarea
+                  id="order-note"
+                  name="order-note"
+                  rows={2}
+                  placeholder="Detalles para la entrega"
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </div>
 
-        <button className="btn" type="submit" disabled={workers.length === 0}>
-          Crear orden
-        </button>
-      </form>
+              {formError && (
+                <p className="form-error" role="alert">
+                  {formError}
+                </p>
+              )}
 
-      <section className="order-list" aria-labelledby="order-list-title">
-        <h2 id="order-list-title">Órdenes guardadas</h2>
-        <p className="hint order-list-hint">
-          Solo el jefe de esta sesión puede cancelar una orden pendiente.
-        </p>
+              {formSuccess && (
+                <p className="form-success" role="status">
+                  {formSuccess}
+                </p>
+              )}
 
-        {visibleOrders.length === 0 ? (
-          <p className="hint">Aún no hay órdenes.</p>
-        ) : (
-          <ul>
-            {visibleOrders.map((order) => {
-              const workerName =
-                workers.find((worker) => worker.id === order.workerId)?.name ||
-                order.workerName ||
-                'Trabajador';
-              const isActionOpen = action?.orderId === order.id;
+              <button className="btn" type="submit" disabled={formWorking || workers.length === 0}>
+                {formWorking ? 'Creando…' : isOnline() ? 'Crear orden' : 'Guardar pendiente (sin conexión)'}
+              </button>
+            </form>
+          )}
 
-              return (
-                <li className="order-card" key={order.id}>
-                  <div className="order-card-top">
-                    <div>
-                      <span className={`order-status order-status-${order.status}`}>
-                        {STATUS_LABELS[order.status]}
-                      </span>
-                      <h3 className="order-beneficiary">{order.beneficiary}</h3>
+          {pendingSolicitudes.length > 0 && (
+            <section className="order-list" aria-labelledby="fund-requests-title">
+              <h2 id="fund-requests-title">Solicitudes de fondo pendientes</h2>
+              <ul>
+                {pendingSolicitudes.map((solicitud) => (
+                  <li className="order-card" key={solicitud.id}>
+                    <div className="order-card-top">
+                      <div>
+                        <h3 className="order-beneficiary">
+                          {formatOrderMoney(solicitud.monto, currencyOf(solicitud))}
+                        </h3>
+                      </div>
+                      <strong className="order-amount">Pendiente</strong>
                     </div>
-                    <strong className="order-amount">
-                      {formatMoney(order.amountCents, order.currency)}
-                    </strong>
-                  </div>
-
-                  <dl className="order-details">
-                    <div>
-                      <dt>Trabajador</dt>
-                      <dd>{workerName}</dd>
-                    </div>
-                    <div>
-                      <dt>Teléfono</dt>
-                      <dd>{order.phone}</dd>
-                    </div>
-                    <div>
-                      <dt>Dirección</dt>
-                      <dd>{order.address}</dd>
-                    </div>
-                    <div>
-                      <dt>Creada</dt>
-                      <dd>{formatDate(order.createdAt)}</dd>
-                    </div>
-                  </dl>
-
-                  {order.note && <p className="order-note">Nota: {order.note}</p>}
-
-                  {order.status === 'delivered' && (
-                    <p className="order-trace">
-                      Resumen: {order.summary} · {formatDate(order.deliveredAt)}
+                    <p className="order-note">
+                      {solicitud.nota || 'El trabajador pide fondo para entregar una orden.'}
                     </p>
-                  )}
-
-                  {order.status === 'failed' && (
-                    <p className="order-trace order-trace-failed">
-                      Motivo: {order.failureReason} · {formatDate(order.failedAt)}
-                    </p>
-                  )}
-
-                  {order.status === 'cancelled' && (
-                    <p className="order-trace">Cancelada · {formatDate(order.cancelledAt)}</p>
-                  )}
-
-                  {order.status === 'pending' && (
-                    <div className="order-actions">
-                      <button
-                        className="btn btn-small"
-                        type="button"
-                        onClick={() => startAction(order, 'deliver')}
-                      >
-                        Confirmar entrega
-                      </button>
-                      <button
-                        className="btn btn-secondary btn-small"
-                        type="button"
-                        onClick={() => startAction(order, 'fail')}
-                      >
-                        No se pudo
-                      </button>
-                      <button
-                        className="btn btn-secondary btn-small btn-cancel"
-                        type="button"
-                        onClick={() => handleCancel(order)}
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  )}
-
-                  {isActionOpen && (
-                    <form className="order-action-form" onSubmit={handleActionSubmit}>
-                      <label htmlFor={`order-action-${order.id}`}>
-                        {action.type === 'deliver'
-                          ? 'Resumen corto de la entrega'
-                          : 'Motivo de "No se pudo"'}
-                      </label>
-                      <input
-                        id={`order-action-${order.id}`}
-                        name="order-action-text"
-                        type="text"
-                        autoComplete="off"
-                        placeholder={
-                          action.type === 'deliver'
-                            ? 'Ej. Entregado en mano al beneficiario'
-                            : 'Ej. No se encontró la dirección'
-                        }
-                        value={actionText}
-                        onChange={(event) => {
-                          setActionText(event.target.value);
-                          setActionError('');
-                        }}
-                      />
-
-                      {actionError && (
-                        <p className="form-error" role="alert">
-                          {actionError}
-                        </p>
-                      )}
-
-                      <div className="order-action-buttons">
-                        <button className="btn btn-small" type="submit">
-                          {action.type === 'deliver' ? 'Guardar entrega' : 'Guardar motivo'}
+                    {isBoss && (
+                      <div className="order-actions">
+                        <button
+                          className="btn btn-small"
+                          type="button"
+                          onClick={() => handleResolve(solicitud, true)}
+                        >
+                          Aprobar fondo
                         </button>
                         <button
                           className="btn btn-secondary btn-small"
                           type="button"
-                          onClick={closeAction}
+                          onClick={() => handleResolve(solicitud, false)}
                         >
-                          Cerrar
+                          Rechazar
                         </button>
                       </div>
-                    </form>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section className="order-list" aria-labelledby="order-list-title">
+            <h2 id="order-list-title">Órdenes reales</h2>
+            <p className="hint order-list-hint">
+              {isBoss
+                ? 'Solo tú, como jefe, puedes cancelar una orden pendiente. La entrega la confirma el trabajador asignado.'
+                : 'Solo tú puedes confirmar o marcar "No se pudo" en tus órdenes asignadas.'}
+            </p>
+
+            {visibleOrders.length === 0 ? (
+              <p className="hint">Aún no hay órdenes.</p>
+            ) : (
+              <ul>
+                {visibleOrders.map((order) => {
+                  const isAssignedWorker =
+                    !isBoss && order.trabajador_id === session?.userId;
+                  const isActionOpen = action?.orderId === order.id;
+                  const receipt = receipts[order.id];
+
+                  return (
+                    <li className="order-card" key={order.id}>
+                      <div className="order-card-top">
+                        <div>
+                          <span className={`order-status order-status-${order.estado === 'completada' ? 'delivered' : order.estado === 'fallida' ? 'failed' : order.estado === 'cancelada' ? 'cancelled' : 'pending'}`}>
+                            {STATUS_LABELS[order.estado] || order.estado}
+                          </span>
+                          <h3 className="order-beneficiary">{order.beneficiario_nombre}</h3>
+                        </div>
+                        <strong className="order-amount">
+                          {formatOrderMoney(order.monto, currencyOf(order))}
+                        </strong>
+                      </div>
+
+                      <dl className="order-details">
+                        <div>
+                          <dt>Código</dt>
+                          <dd>{order.codigo}</dd>
+                        </div>
+                        <div>
+                          <dt>Teléfono</dt>
+                          <dd>{order.beneficiario_telefono}</dd>
+                        </div>
+                        <div>
+                          <dt>Dirección</dt>
+                          <dd>{order.beneficiario_direccion}</dd>
+                        </div>
+                        <div>
+                          <dt>Creada</dt>
+                          <dd>{formatDate(order.creada_en)}</dd>
+                        </div>
+                      </dl>
+
+                      {order.nota && <p className="order-note">Nota: {order.nota}</p>}
+
+                      {order.estado === 'completada' && (
+                        <p className="order-trace">
+                          {receipt
+                            ? `Resumen: ${receipt.summary} · ${formatDate(order.completada_en)}`
+                            : `Entregada · ${formatDate(order.completada_en)}`}
+                          {order.conflicto ? ' · En revisión por conflicto' : ''}
+                        </p>
+                      )}
+
+                      {order.estado === 'fallida' && (
+                        <p className="order-trace order-trace-failed">
+                          Motivo: {order.motivo_fallo || '—'}
+                        </p>
+                      )}
+
+                      {order.estado === 'cancelada' && (
+                        <p className="order-trace">
+                          Cancelada · {formatDate(order.creada_en)}
+                          {order.motivo_cancelacion ? ` · Motivo: ${order.motivo_cancelacion}` : ''}
+                        </p>
+                      )}
+
+                      {order.estado === 'pendiente' && (
+                        <div className="order-actions">
+                          {isAssignedWorker && (
+                            <>
+                              <button
+                                className="btn btn-small"
+                                type="button"
+                                onClick={() => startAction(order, 'deliver')}
+                              >
+                                Confirmar entrega
+                              </button>
+                              <button
+                                className="btn btn-secondary btn-small"
+                                type="button"
+                                onClick={() => startAction(order, 'fail')}
+                              >
+                                No se pudo
+                              </button>
+                            </>
+                          )}
+                          {isBoss && (
+                            <button
+                              className="btn btn-secondary btn-small btn-cancel"
+                              type="button"
+                              onClick={() => startAction(order, 'cancel')}
+                            >
+                              Cancelar
+                            </button>
+                          )}
+                          {!isBoss && !isAssignedWorker && (
+                            <p className="hint">Esta orden no está asignada a ti.</p>
+                          )}
+                        </div>
+                      )}
+
+                      {fundOffer?.id === order.id && (
+                        <div className="order-action-form">
+                          <p className="form-error" role="alert">
+                            No hay fondo suficiente para esta entrega.
+                          </p>
+                          <button
+                            className="btn btn-small"
+                            type="button"
+                            onClick={() => handleRequestFund(order)}
+                          >
+                            Solicitar fondo al jefe
+                          </button>
+                        </div>
+                      )}
+
+                      {isActionOpen && (
+                        <form className="order-action-form" onSubmit={handleActionSubmit}>
+                          <label htmlFor={`order-action-${order.id}`}>
+                            {action.type === 'deliver'
+                              ? 'Resumen corto de la entrega'
+                              : action.type === 'fail'
+                                ? 'Motivo de "No se pudo"'
+                                : 'Motivo de la cancelación'}
+                          </label>
+                          <input
+                            id={`order-action-${order.id}`}
+                            name="order-action-text"
+                            type="text"
+                            autoComplete="off"
+                            placeholder={
+                              action.type === 'deliver'
+                                ? 'Ej. Entregado en mano al beneficiario'
+                                : action.type === 'fail'
+                                  ? 'Ej. No se encontró la dirección'
+                                  : 'Ej. El beneficiario ya no está'
+                            }
+                            value={actionText}
+                            onChange={(event) => {
+                              setActionText(event.target.value);
+                              setActionError('');
+                            }}
+                          />
+
+                          {actionError && (
+                            <p className="form-error" role="alert">
+                              {actionError}
+                            </p>
+                          )}
+
+                          <div className="order-action-buttons">
+                            <button className="btn btn-small" type="submit" disabled={actionWorking}>
+                              {actionWorking
+                                ? 'Guardando…'
+                                : action.type === 'deliver'
+                                  ? 'Guardar entrega'
+                                  : action.type === 'fail'
+                                    ? 'Guardar motivo'
+                                    : 'Cancelar orden'}
+                            </button>
+                            <button
+                              className="btn btn-secondary btn-small"
+                              type="button"
+                              onClick={closeAction}
+                            >
+                              Cerrar
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
     </section>
   );
 }

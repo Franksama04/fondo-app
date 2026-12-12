@@ -18,11 +18,24 @@ export async function fetchActiveRates() {
 
   const { data, error } = await supabase
     .from('tasas_cambio')
-    .select('moneda_id, tasa_compra, tasa_venta, monedas(codigo, nombre)')
+    .select('id, moneda_id, tasa_compra, tasa_venta, monedas(codigo, nombre)')
     .is('vigente_hasta', null)
     .order('moneda_id', { ascending: true });
 
   if (error) throw new Error(error.message || 'No se pudo leer la tasa vigente.');
+  return Array.isArray(data) ? data : [];
+}
+
+export async function fetchMonedas() {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+
+  const { data, error } = await supabase
+    .from('monedas')
+    .select('id, codigo, nombre, es_base')
+    .order('es_base', { ascending: false })
+    .order('codigo', { ascending: true });
+
+  if (error) throw new Error(error.message || 'No se pudieron leer las monedas.');
   return Array.isArray(data) ? data : [];
 }
 
