@@ -165,6 +165,7 @@ export async function signUpBoss({ name, email, password }) {
   const { data, error } = await supabase.auth.signUp({
     email: cleanEmail,
     password,
+    options: { data: { nombre: cleanName } },
   });
 
   if (error) {
@@ -194,8 +195,9 @@ export async function signUpBoss({ name, email, password }) {
       message.includes('already registered') ||
       message.includes('already exists')
     ) {
-      // Ya existe: intenta entrar directo con esa contraseña.
-      return signInBoss(cleanEmail, password);
+      // Ya existe: entra y, si su fondo quedó sin crear en un intento
+      // anterior, signInBoss lo crea ahora (recuperación, idempotente).
+      return signInBoss(cleanEmail, password, cleanName);
     }
 
     throw new Error(
@@ -214,7 +216,12 @@ export async function signUpBoss({ name, email, password }) {
   });
 
   if (orgError) {
-    throw new Error(rpcError(orgError, 'Se creó tu cuenta pero no se pudo crear tu fondo.'));
+    throw new Error(
+      rpcError(
+        orgError,
+        'Se creó tu cuenta pero no se pudo crear tu fondo. Toca Entrar con tu correo y contraseña y la app terminará de crear tu fondo.',
+      ),
+    );
   }
 
   // Si no hay sesión (confirmación por correo activada por error), avisar.
@@ -228,7 +235,7 @@ export async function signUpBoss({ name, email, password }) {
   return { ...session, orgCreated: true, orgData: orgData || null };
 }
 
-export async function signInBoss(email, password) {
+export async function signInBoss(email, password, nombreRegistro = '') {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
 
   const { data, error } = await supabase.auth.signInWithPassword({
@@ -243,7 +250,29 @@ export async function signInBoss(email, password) {
   const userId = data?.user?.id;
   if (!userId) throw new Error('Supabase no devolvió el usuario.');
 
-  const profile = await fetchProfile(userId);
+  let profile = await fetchProfile(userId);
+
+  // Recuperación: la cuenta existe pero el fondo no se creó en el registro
+  // (por ejemplo, la caché de funciones de Supabase estaba desactualizada).
+  // registrar_jefe es idempotente: crea organización, perfil, monedas,
+  // cajas y código solo si faltan. Las cuentas sintéticas de trabajador
+  // (@fondo.local) nunca se convierten en jefe por esta vía.
+  if (!profile && !email.trim().toLowerCase().endsWith('@fondo.local')) {
+    const nombre =
+      String(nombreRegistro || '').trim() ||
+      String(data?.user?.user_metadata?.nombre || '').trim() ||
+      email.trim().split('@')[0];
+    const { error: orgError } = await supabase.rpc('registrar_jefe', {
+      p_nombre: nombre,
+    });
+    if (orgError) {
+      await supabase.auth.signOut();
+      throw new Error(
+        rpcError(orgError, 'Tu cuenta existe pero no se pudo crear tu fondo. Inténtalo de nuevo en unos minutos.'),
+      );
+    }
+    profile = await fetchProfile(userId);
+  }
 
   if (!profile || profile.rol !== 'jefe') {
     await supabase.auth.signOut();
