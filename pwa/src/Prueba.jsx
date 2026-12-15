@@ -370,7 +370,7 @@ export default function Prueba({ onBack }) {
       </section>
 
       <p className="hint">
-        Jefe de prueba: Frank (tú). Trabajador de prueba: {doc.worker.nombre} ·{' '}
+        Jefe de prueba: tú. Trabajador de prueba: {doc.worker.nombre} ·{' '}
         {doc.worker.telefono}. En la prueba haces los dos papeles.
       </p>
 
