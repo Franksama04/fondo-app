@@ -7,7 +7,7 @@ const PHONE_PATTERN = /^\d{8}$/;
 const PIN_PATTERN = /^\d{4}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Solo dos pestañas, como pidió Frank: Jefe y Trabajador.
+// Solo dos pestañas, como está definido: Jefe y Trabajador.
 // No hay modo Local y no hay pantalla separada de "Activar invitación":
 // la invitación se canjea dentro de la pestaña Trabajador, en
 // "Primer registro". Sin conexión no se puede entrar por primera vez,
@@ -267,7 +267,7 @@ export default function Login({ onLogin }) {
           ) : (
             <form className="login-form" onSubmit={handleBossSignup} noValidate>
               <p className="hint">
-                Crea tu propio fondo. Entrarás en modo lectura hasta que Frank te dé
+                Crea tu propio fondo. Entrarás en modo lectura hasta que el administrador del sistema te entregue
                 tu código de activación, después de pagar.
               </p>
               <div className="field">
