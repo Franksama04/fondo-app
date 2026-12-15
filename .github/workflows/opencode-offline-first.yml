@@ -1,0 +1,86 @@
+name: "OpenCode offline-first completo"
+
+on:
+  workflow_dispatch:
+    inputs:
+      instruccion_extra:
+        description: "Ajuste adicional opcional"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opencode-offline-first
+  cancel-in-progress: false
+
+jobs:
+  offline-first:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Instalar OpenCode CLI
+        run: npm install -g @opencode/cli@latest
+      - name: Ejecutar OpenCode
+        env:
+          EXTRA: ${{ inputs.instruccion_extra }}
+        run: |
+          set -o pipefail
+          PROMPT=$(cat <<'EOF'
+          Trabajas en el repo fondo-app, PWA FONDO en pwa/ (Vite+React, base /fondo-app/, Supabase). Tarea UNICA y completa: hacer la app OFFLINE-FIRST de verdad en TODAS las pantallas, no solo en Operaciones. El error reportado: sin conexion no cargan los datos, sale fallo al cargar los archivos/datos, empezando por Operaciones. Aplica el metodo estandar offline-first completo, no una solucion literal minima.
+
+          CAUSA YA LOCALIZADA (verificala con grep y arreglala en todas partes): las lecturas van directo a Supabase sin copia local. Ejemplo Operations.jsx reload() hace Promise.all(fetchMonedas, fetchRates) y si falla pone loadError 'No se pudieron cargar las tasas/monedas'; no hay cache de lecturas en ninguna pantalla. La cola de sincronizacion de escrituras ya existe (syncQueue.js: operaciones, ordenes, solicitudes, arqueos con clave de idempotencia). La sesion se guarda en localStorage (session.js) pero App.jsx al restaurar puede borrarla si supabase.auth.getSession() devuelve sin sesion (p. ej. refresh fallido sin red) y handleActivated hace logout si falla la relectura. El service worker pwa/public/sw.js va por v8 y solo cachea el shell (index, app.js, style.css, manifest, iconos), nunca datos.
+
+          1) INVENTARIO: busca con grep todas las lecturas a Supabase en pwa/src (supabase.from, .rpc de lectura, fetch* en realData.js, auth.js y cada pantalla: App, Home, Operations, Orders, Workers, Requests, Arqueos, Reports, CajaTasas, WorkerHome, WorkerOrders, WorkerArqueo, SolicitarFondo, EntregarDevolver, SuperAdmin y las que haya). Ninguna lectura de datos de negocio puede quedar sin copia local.
+
+          2) MODULO DE CACHE DE LECTURAS: crea pwa/src/offlineCache.js (o nombre equivalente) con: almacenamiento local persistente versionado (localStorage, como ya usan sesion y cola; datos pequenos), clave aislada por usuario + organizacion + recurso + parametros, guarda {guardadoEn, datos}; funcion de lectura cacheada que: si hay red, pide a Supabase y al tener exito guarda la copia y devuelve datos frescos; si no hay red (navigator.onLine false) o la peticion falla por red (TypeError, Failed to fetch, timeout), devuelve la ultima copia buena y marca estado 'datos de la ultima vez' con su fecha/hora (estado global + evento para el aviso); si el servidor responde un error real (RLS, validacion, codigo de Supabase), NO lo enmascares con la copia: propaga el error como hoy; si no hay copia y no hay red, error claro en espanol de que hace falta conectarse una primera vez. Timeout de red razonable para que una pantalla no quede cargando para siempre sin red. Al cerrar sesion explicitamente se borra la cache de ese usuario (privacidad en equipo compartido); nunca se borra por estar sin conexion. Exporta funciones puras con almacenamiento inyectable para poder probarlas con node --test.
+
+          3) APLICAR A TODO lo que la app lee: sesion/perfil/organizacion, saldos (central y por trabajador), tasas, monedas, trabajadores e invitaciones, ordenes, solicitudes, arqueos, historial de operaciones, reportes y listados del panel de administracion. Cada pantalla, sin conexion y tras recargar la app, debe abrir y mostrar la ultima copia, nunca pantalla de error ni carga infinita si ya hubo una carga buena antes.
+
+          4) PRECARGA: tras entrar con conexion, calienta la cache cargando en segundo plano los conjuntos principales del rol (saldos, tasas, monedas, trabajadores, ordenes, solicitudes, arqueos, reportes/historial segun rol) reutilizando las funciones de datos existentes, para que incluso una pantalla no visitada en esa sesion tenga datos sin conexion. Fallos de precarga se ignoran en silencio.
+
+          5) AVISO CLARO: aviso global visible cuando no hay conexion o se estan mostrando datos guardados, con texto profesional en espanol, por ejemplo: 'Sin conexion. Mostrando los datos de la ultima vez que hubo conexion (fecha y hora). Lo que hagas se guardara en este equipo y se enviara al volver la conexion.' Incluye cuantos cambios estan pendientes de enviar si los hay. Al volver la conexion: se sincroniza la cola automaticamente (ya existe, verificalo) y los datos se refrescan; el aviso desaparece. Sin nombres de personas en ningun texto nuevo de la interfaz ni de la documentacion.
+
+          6) SESION SIN CONEXION: si ya entro con conexion, abrir o recargar la app sin internet NO debe sacarlo al login. Si getSession/refresh falla por red o devuelve vacio estando sin conexion, conserva la sesion local guardada y entra con el perfil guardado. Solo se cierra sesion por accion explicita del usuario o por respuesta del servidor con conexion que confirme sesion invalida. Lo mismo en la relectura tras activacion: un fallo de red no hace logout.
+
+          7) OPERAR SIN CONEXION: verifica cada escritura y deja en cola (con su clave de idempotencia, sin duplicar al reconectar) todo lo operable: compra/venta, crear orden, confirmar y fallar orden, solicitar fondo, aprobar/rechazar solicitud si hoy se puede, arqueo, entregar/devolver si aplica. Si alguna hoy bloquea sin conexion, cambiala a cola. Lo hecho sin conexion debe verse en su pantalla marcado como pendiente de enviar (fusiona los elementos de la cola en las listas correspondientes, deduplicando por id/clave cuando ya sincronizo, para que nunca salga dos veces). Los saldos mostrados sin conexion deben reflejar lo pendiente o, como minimo, la pantalla debe indicar que hay cambios pendientes que aun no estan en el saldo; hazlo de la forma correcta sin contar dos veces tras sincronizar.
+
+          8) LO QUE SIGUE NECESITANDO CONEXION: caja central (depositar/retirar), cambiar tasas, invitar trabajadores, registro, login y acciones de administracion. Sin conexion, mensaje profesional claro de que esa accion necesita conexion y que el resto de la app sigue disponible con los datos guardados. Nada de errores tecnicos crudos (Failed to fetch, etc.) en la interfaz.
+
+          9) SERVICE WORKER: sube la version de CACHE_NAME en pwa/public/sw.js (v8 a v9), asegurate de que el shell completo se sirve sin conexion tras una primera visita con conexion (navegacion con fallback a la copia, recursos cache-first, actualizacion al volver la conexion sin bucles de recarga). No cachees respuestas de Supabase en el service worker: los datos los maneja la cache de lecturas de la app.
+
+          10) PRUEBAS CAJA BLANCA: tests unitarios con node --test para el modulo de cache (exito guarda copia, fallo de red devuelve copia con fecha, error de servidor no se enmascara, sin copia y sin red da error claro, aislamiento por usuario, borrado al cerrar sesion). Anade script de test en pwa/package.json si no existe. Build de pwa/ en verde obligatorio.
+
+          11) PRUEBA CAJA NEGRA AUTOMATIZADA: crea pwa/tests/offline.e2e.mjs con Playwright y el workflow .github/workflows/probar-offline.yml (workflow_dispatch con entradas: modo reproducir/completo, jefe_correo, jefe_clave, trabajador_telefono, trabajador_pin, codigo_invitacion; instala playwright y chromium; ejecuta el script contra https://franksama04.github.io/fondo-app/). Lee cada pantalla para usar sus textos y botones exactos. Modo reproducir: registra un jefe falso unico, entra con conexion, visita cada pantalla del jefe, pasa el contexto a sin conexion (context.setOffline(true)), recarga, visita cada pantalla y registra por pantalla si cargo o salio error de carga; imprime REPRODUCIDO o NO REPRODUCIDO y sale con codigo 0. Modo completo: entra como jefe con las credenciales de entrada, visita todas sus pantallas con conexion, crea una orden para el trabajador si el flujo lo permite, pasa a sin conexion, recarga, comprueba que sigue dentro (no login), que cada pantalla carga con el aviso de sin conexion y sin errores de carga, hace una compra sin conexion y comprueba que queda pendiente visible; en otro contexto registra o entra el trabajador (telefono, codigo de invitacion y PIN de las entradas), carga con conexion, pasa a sin conexion, recarga, comprueba sus pantallas, confirma la orden si existe, solicita fondo y hace un arqueo sin conexion; vuelve la conexion en ambos, espera la sincronizacion y comprueba que lo hecho sin conexion aparece una sola vez (sin duplicados) y que los saldos cuadran con lo operado. Imprime PASS/FAIL por paso y sale distinto de cero si algo falla. No pongas credenciales reales en el codigo: solo entradas del workflow y datos falsos generados.
+
+          12) DOCUMENTACION: docs/offline.md breve: causa encontrada, que se guarda ahora en el equipo, que se puede hacer sin conexion, que necesita conexion, y como ejecutar la prueba. Sin nombres de personas.
+
+          LIMITES: no toques migraciones ni el esquema, no pongas claves ni secretos en el codigo, no registres personas reales ni muevas dinero real, no rompas el modo local/demo si existe, textos de interfaz en espanol profesional. Solo toca pwa/, docs/offline.md y .github/workflows/probar-offline.yml. Al terminar: npm install en pwa/, tests unitarios y npm run build en verde; si algo falla, arreglalo antes de terminar. No hagas commit tu: el workflow lo hace despues de verificar build y tests.
+          EOF
+          )
+          opencode run "$PROMPT $EXTRA"
+      - name: Verificar tests y build
+        working-directory: pwa
+        run: |
+          npm install
+          npm test --if-present
+          npm run build
+          test -f dist/index.html
+      - name: Commit y push a main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add pwa/ docs/offline.md .github/workflows/probar-offline.yml
+          git diff --cached --quiet && echo "Sin cambios" && exit 0
+          git commit -m "Offline-first completo: cache de lecturas, sesion y operacion sin conexion"
+          git pull --rebase origin main
+          git push origin main
