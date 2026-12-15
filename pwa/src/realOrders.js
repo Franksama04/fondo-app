@@ -83,7 +83,7 @@ function rpcMessage(error, fallback) {
   }
   if (message.includes('DATOS_INCOMPLETOS')) return 'Faltan datos para completar esto.';
   if (message.includes('NO_ACTIVADO')) {
-    return 'Tu cuenta está en modo lectura: activa tu fondo con el código de Frank para poder usarla.';
+    return 'Tu cuenta está en modo lectura: activa tu fondo con el código de activación para poder usarla.';
   }
   return message ? `${fallback} (${message})` : fallback;
 }
