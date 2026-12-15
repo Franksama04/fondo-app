@@ -123,7 +123,7 @@ export default function Login({ onLogin }) {
       setPassword('');
       setPasswordConfirm('');
       setInfo(
-        'Tu fondo se creó en modo lectura. Pídele a Frank tu código de activación después de pagar: al pegarlo, la app se activará sola.',
+        'Tu fondo se creó en modo lectura. Pide al administrador del sistema tu código de activación después de pagar: al pegarlo, la app se activará sola.',
       );
       onLogin(session);
     } catch (signupError) {
