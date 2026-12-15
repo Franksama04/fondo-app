@@ -150,6 +150,7 @@ jobs:
             globalThis.__fake.codes = [];
             globalThis.__copied = '';
             console.log('OK datos falsos limpios en la prueba');
+          process.exit(0);
           })().catch((error) => { console.error(error); process.exit(1); });
           EOF
           node panel-test-build.mjs
