@@ -1,0 +1,62 @@
+name: "Probar offline en la app publicada"
+
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "reproducir o completo"
+        required: true
+        default: "reproducir"
+      jefe_correo:
+        description: "Correo del jefe falso (modo completo)"
+        required: false
+        default: ""
+      jefe_clave:
+        description: "Clave del jefe falso (modo completo)"
+        required: false
+        default: ""
+      trabajador_telefono:
+        description: "Telefono del trabajador falso"
+        required: false
+        default: ""
+      trabajador_pin:
+        description: "PIN del trabajador falso"
+        required: false
+        default: ""
+      codigo_invitacion:
+        description: "Codigo de invitacion del trabajador falso"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  probar-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Instalar Playwright y Chromium
+        working-directory: pwa
+        run: |
+          npm install --no-save playwright@latest
+          npx playwright install --with-deps chromium
+      - name: Ejecutar prueba offline
+        working-directory: pwa
+        env:
+          MODO: ${{ inputs.modo }}
+          JEFE_CORREO: ${{ inputs.jefe_correo }}
+          JEFE_CLAVE: ${{ inputs.jefe_clave }}
+          TRABAJADOR_TELEFONO: ${{ inputs.trabajador_telefono }}
+          TRABAJADOR_PIN: ${{ inputs.trabajador_pin }}
+          CODIGO_INVITACION: ${{ inputs.codigo_invitacion }}
+          APP_URL: "https://franksama04.github.io/fondo-app/"
+        run: node tests/offline.e2e.mjs
