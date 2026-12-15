@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isPlatformAdmin, listActivationCodes } from './auth.js';
 
-// Panel solo para el super admin (Frank): lista los códigos de activación
+// Panel solo para el administrador del sistema: lista los códigos de activación
 // pendientes para copiarlos rápido, sin pasar por la pantalla de un jefe
 // sin activar. Si isPlatformAdmin() no es verdadero, no se renderiza nada
 // y ni siquiera se piden los códigos.
