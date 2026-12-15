@@ -20,7 +20,7 @@ function authError(error, fallback) {
   const message = String(error?.message || '').toLowerCase();
 
   if (code === 'email_not_confirmed' || message.includes('email not confirmed')) {
-    return 'Tu correo aún no está confirmado. Pídele a Frank que confirme la cuenta en Supabase.';
+    return 'Tu correo aún no está confirmado. Pide al administrador del sistema que confirme la cuenta en Supabase.';
   }
 
   if (
@@ -49,7 +49,7 @@ function rpcError(error, fallback) {
     return 'Solo el jefe puede crear invitaciones.';
   }
   if (message.includes('NO_ACTIVADO')) {
-    return 'Tu cuenta está en modo lectura: activa tu fondo con el código de Frank para poder usarla.';
+    return 'Tu cuenta está en modo lectura: activa tu fondo con el código de activación para poder usarla.';
   }
   if (message.includes('TELEFONO_INVALIDO')) {
     return 'El teléfono debe tener 8 dígitos.';
@@ -73,13 +73,13 @@ function rpcError(error, fallback) {
     return 'No se pudo generar el código. Inténtalo de nuevo.';
   }
   if (message.includes('CODIGO_INVALIDO')) {
-    return 'Ese código de activación no es válido para tu cuenta. Revisa el código que te dio Frank.';
+    return 'Ese código de activación no es válido para tu cuenta. Revisa el código que te entregó el administrador del sistema.';
   }
   if (message.includes('YA_ACTIVADO')) {
     return 'Tu fondo ya está activado.';
   }
   if (message.includes('SOLO_ADMIN')) {
-    return 'Solo Frank puede ver los códigos de activación.';
+    return 'Solo el administrador del sistema puede ver los códigos de activación.';
   }
   if (message.includes('REGISTRO_ELIMINADO') || message.includes('REGISTRO_VENCIDO')) {
     return 'Tu registro fue eliminado por pasar más de una semana sin activar. Regístrate de nuevo si quieres usar FONDO.';
@@ -127,7 +127,7 @@ export async function isPlatformAdmin() {
   }
 }
 
-// Solo Frank (super admin) puede ver los códigos de activación pendientes.
+// Solo el administrador del sistema puede ver los códigos de activación pendientes.
 export async function listActivationCodes() {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
 
@@ -155,7 +155,7 @@ export async function redeemActivationCode(code) {
 // Registro de un jefe nuevo: crea su cuenta Auth y, en la misma llamada,
 // su organización/fondo con monedas CUP/USD/EUR y cajas centrales en 0.
 // El código de activación se genera en el servidor y NO se devuelve aquí:
-// solo Frank lo ve. El jefe queda en modo lectura hasta activarlo.
+// solo el administrador del sistema lo ve. El jefe queda en modo lectura hasta activarlo.
 export async function signUpBoss({ name, email, password }) {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
 
@@ -179,13 +179,13 @@ export async function signUpBoss({ name, email, password }) {
       message.includes('signup disabled')
     ) {
       throw new Error(
-        'El registro público está desactivado en Supabase. Pídele a Frank que active "Allow new users to sign up" en Authentication > Providers > Email.',
+        'El registro público está desactivado en Supabase. Pide al administrador del sistema que active "Allow new users to sign up" en Authentication > Providers > Email.',
       );
     }
 
     if (code === 'email_not_confirmed' || message.includes('email not confirmed')) {
       throw new Error(
-        'La confirmación de correo está activada en Supabase. Pídele a Frank que la desactive en Authentication > Providers > Email.',
+        'La confirmación de correo está activada en Supabase. Pide al administrador del sistema que la desactive en Authentication > Providers > Email.',
       );
     }
 
@@ -281,7 +281,7 @@ export async function signInBoss(email, password, nombreRegistro = '') {
 
   if (profile.estado && profile.estado !== 'activo') {
     await supabase.auth.signOut();
-    throw new Error('Tu perfil de jefe está inactivo. Pídele a Frank que lo active.');
+    throw new Error('Tu perfil de jefe está inactivo. Pide al administrador del sistema que lo active.');
   }
 
   // Modo lectura o vencido: se lee el estado de activación del fondo.
@@ -297,7 +297,7 @@ export async function signInBoss(email, password, nombreRegistro = '') {
     activado = state?.activado !== false;
   } catch (stateError) {
     // Si la migración 0008 aún no está aplicada, la RPC no existe: no bloquear
-    // a Frank (su fondo ya existía antes). Los jefes nuevos no llegan aquí
+    // al administrador del sistema (su fondo ya existía antes). Los jefes nuevos no llegan aquí
     // sin la migración, porque registrar_jefe tampoco existiría.
     if (String(stateError?.message || '').includes('no se pudo leer el estado')) {
       activado = true;
@@ -337,13 +337,13 @@ export async function signUpWorker(phone, pin) {
       message.includes('signup disabled')
     ) {
       throw new Error(
-        'El registro público está desactivado en Supabase. Pídele a Frank que active "Allow new users to sign up" en Authentication > Providers > Email.',
+        'El registro público está desactivado en Supabase. Pide al administrador del sistema que active "Allow new users to sign up" en Authentication > Providers > Email.',
       );
     }
 
     if (code === 'email_not_confirmed' || message.includes('email not confirmed')) {
       throw new Error(
-        'La confirmación de correo está activada en Supabase. Pídele a Frank que la desactive en Authentication > Providers > Email para que puedas entrar directo.',
+        'La confirmación de correo está activada en Supabase. Pide al administrador del sistema que la desactive en Authentication > Providers > Email para que puedas entrar directo.',
       );
     }
 
