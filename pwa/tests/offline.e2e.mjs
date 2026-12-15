@@ -4,332 +4,207 @@ const MODO = (process.env.MODO || 'reproducir').trim().toLowerCase();
 const APP_URL = (process.env.APP_URL || 'https://franksama04.github.io/fondo-app/').trim();
 const JEFE_CORREO = (process.env.JEFE_CORREO || '').trim();
 const JEFE_CLAVE = (process.env.JEFE_CLAVE || '').trim();
-const TRABAJADOR_TELEFONO = (process.env.TRABAJADOR_TELEFONO || '').trim();
-const TRABAJADOR_PIN = (process.env.TRABAJADOR_PIN || '').trim();
-const CODIGO_INVITACION = (process.env.CODIGO_INVITACION || '').trim();
+const TEL = (process.env.TRABAJADOR_TELEFONO || '').trim();
+const PIN = (process.env.TRABAJADOR_PIN || '').trim();
+const CODIGO = (process.env.CODIGO_INVITACION || '').trim();
+let fallos = 0;
+const ok = (n, d = '') => console.log('PASS: ' + n + (d ? ' - ' + d : ''));
+const mal = (n, d = '') => { fallos++; console.log('FAIL: ' + n + (d ? ' - ' + d : '')); };
+const info = (n, d = '') => console.log('INFO: ' + n + (d ? ' - ' + d : ''));
+const ERRORES = /No se pudieron cargar|No se pudo cargar|Failed to fetch|Failed to load|NetworkError/i;
+const PANTALLAS_JEFE = ['Operaciones', 'Órdenes', 'Caja y tasas', 'Trabajadores', 'Arqueos', 'Sincronización'];
+const PANTALLAS_TRAB = ['Operaciones', 'Órdenes', 'Arqueos', 'Sincronización'];
 
-const results = [];
-function log(status, name, detail = '') {
-  const line = `${status}: ${name}${detail ? ' - ' + detail : ''}`;
-  console.log(line);
-  results.push({ status, name, detail });
+async function texto(page) { return page.locator('body').innerText().catch(() => ''); }
+async function boton(page, nombre) {
+  const b = page.getByRole('button', { name: nombre }).first();
+  await b.scrollIntoViewIfNeeded();
+  await b.click({ timeout: 10000 });
 }
-function fail(name, detail = '') { log('FAIL', name, detail); }
-function pass(name, detail = '') { log('PASS', name, detail); }
-function info(name, detail = '') { log('INFO', name, detail); }
-
-async function visible(page, text, timeout = 5000) {
-  try {
-    await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout });
-    return true;
-  } catch {
-    return false;
+async function volver(page) {
+  const b = page.getByRole('button', { name: /Volver/ }).first();
+  if (await b.isVisible().catch(() => false)) { await b.click(); await page.waitForTimeout(800); }
+}
+async function visitar(page, pantallas, fase) {
+  let errores = 0;
+  for (const nombre of pantallas) {
+    try {
+      await boton(page, new RegExp(nombre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      await page.waitForTimeout(1800);
+      const t = await texto(page);
+      const err = t.match(ERRORES);
+      if (err) { errores++; mal(fase + ' ' + nombre, 'error de carga: ' + err[0]); }
+      else ok(fase + ' ' + nombre, 'cargo sin error de carga');
+    } catch (e) { errores++; mal(fase + ' ' + nombre, String(e.message || e).slice(0, 160)); }
+    await volver(page);
   }
+  return errores;
 }
-
-async function clickIfVisible(page, role, name, timeout = 3000) {
-  try {
-    const loc = page.getByRole(role, { name, exact: false }).first();
-    await loc.waitFor({ state: 'visible', timeout });
-    await loc.click();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function gotoHome(page) {
+async function entrarJefe(page) {
   await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForTimeout(1200);
+  if (await page.getByPlaceholder('Correo').isVisible().catch(() => false)) {
+    await page.getByPlaceholder('Correo').fill(JEFE_CORREO);
+    await page.getByPlaceholder('Clave').fill(JEFE_CLAVE);
+    await boton(page, /^Entrar$/);
+  }
+  await page.getByRole('button', { name: /Operaciones/ }).first().waitFor({ state: 'visible', timeout: 30000 });
   await page.waitForTimeout(1500);
 }
-
-async function hasLoadError(page) {
-  const bad = ['No se pudieron cargar', 'No se pudo cargar', 'Failed to fetch', 'TypeError', 'NetworkError'];
-  const visibleBad = [];
-  for (const text of bad) {
-    if (await visible(page, text, 800)) visibleBad.push(text);
+async function entrarTrabajador(page) {
+  await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForTimeout(1200);
+  await boton(page, /Soy trabajador/);
+  await page.waitForTimeout(600);
+  await page.getByPlaceholder(/Teléfono|Telefono/).fill(TEL);
+  await page.getByPlaceholder(/PIN/).first().fill(PIN);
+  await boton(page, /^Entrar$/);
+  await page.waitForTimeout(2500);
+  if (!(await page.getByRole('button', { name: /Operaciones/ }).first().isVisible().catch(() => false))) {
+    const primera = page.getByRole('button', { name: /Primera vez/ }).first();
+    if (await primera.isVisible().catch(() => false)) {
+      await primera.click();
+      await page.waitForTimeout(600);
+      await page.getByPlaceholder(/Teléfono|Telefono/).fill(TEL);
+      await page.getByPlaceholder(/Código de invitación|Codigo de invitacion/).fill(CODIGO);
+      await page.getByPlaceholder(/Crea tu PIN/).fill(PIN);
+      await page.getByPlaceholder(/Repite el PIN/).fill(PIN);
+      await boton(page, /Registrarme/);
+    }
   }
-  return visibleBad;
+  await page.getByRole('button', { name: /Operaciones/ }).first().waitFor({ state: 'visible', timeout: 30000 });
+  await page.waitForTimeout(1500);
 }
-
-async function registerFakeBoss(page) {
-  const stamp = Date.now();
-  const email = `prueba.offline.${stamp}@example.com`;
-  const password = `Prueba${stamp}a`;
-  const name = `Prueba Offline ${stamp}`;
-  await gotoHome(page);
-  const createBtn = page.getByRole('button', { name: /crear cuenta|registr/i }).first();
-  if (await createBtn.isVisible().catch(() => false)) await createBtn.click();
-  else await clickIfVisible(page, 'link', /crear cuenta|registr/i, 2000);
-  await page.waitForTimeout(500);
-
-  const nameInput = page.locator('input[name="name"], input[placeholder*="Nombre"], input[autocomplete="name"]').first();
-  const emailInput = page.locator('input[type="email"], input[name="email"]').first();
-  const passInput = page.locator('input[type="password"]').first();
-  if (await nameInput.isVisible().catch(() => false)) await nameInput.fill(name);
-  if (await emailInput.isVisible().catch(() => false)) await emailInput.fill(email);
-  if (await passInput.isVisible().catch(() => false)) await passInput.fill(password);
-  const passInputs = page.locator('input[type="password"]');
-  const count = await passInputs.count();
-  if (count > 1) await passInputs.nth(1).fill(password);
-
-  const submit = page.getByRole('button', { name: /crear cuenta|registr|entrar/i }).first();
-  await submit.click();
+async function recargarSinConexion(ctx, page, quien) {
+  await ctx.setOffline(true);
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => info(quien + ' recarga sin conexion', String(e.message || e).slice(0, 120)));
   await page.waitForTimeout(3000);
-  return { email, password, name };
+  const t = await texto(page);
+  const enLogin = /Entrar como jefe|Soy trabajador/.test(t) && !/Operaciones/.test(t);
+  if (enLogin) mal(quien + ' sesion sin conexion', 'salio al login');
+  else ok(quien + ' sesion sin conexion', 'sigue dentro tras recargar');
+  if (/Sin conexi/i.test(t)) ok(quien + ' aviso sin conexion', 'visible');
+  else mal(quien + ' aviso sin conexion', 'no se ve aviso');
+  const err = t.match(ERRORES);
+  if (err) mal(quien + ' inicio sin conexion', 'error: ' + err[0]);
+  return enLogin;
+}
+async function crearOrden(page, beneficiario, monto) {
+  await boton(page, /Órdenes/);
+  await page.waitForTimeout(1800);
+  const sel = page.getByLabel(/Trabajador/).first();
+  const valores = await sel.locator('option').evaluateAll((os) => os.map((o) => o.value).filter(Boolean));
+  if (!valores.length) throw new Error('sin trabajadores para asignar');
+  await sel.selectOption(valores[0]);
+  await page.getByLabel(/Beneficiario/).fill(beneficiario);
+  await page.getByLabel(/Dirección|Direccion/).fill('Calle Prueba 1');
+  await page.getByLabel(/Monto a entregar/).fill(String(monto));
+  await boton(page, /Crear orden/);
+  await page.waitForTimeout(2000);
+  await volver(page);
 }
 
-async function loginBoss(page, email, password) {
-  await gotoHome(page);
-  const emailInput = page.locator('input[type="email"], input[name="email"]').first();
-  if (!(await emailInput.isVisible().catch(() => false))) {
-    await clickIfVisible(page, 'button', /entrar|ya tengo cuenta|iniciar/i, 2000);
-    await page.waitForTimeout(500);
-  }
-  const emailInput2 = page.locator('input[type="email"], input[name="email"]').first();
-  await emailInput2.fill(email);
-  const passInput = page.locator('input[type="password"]').first();
-  await passInput.fill(password);
-  await page.getByRole('button', { name: /entrar|iniciar/i }).first().click();
-  await page.waitForTimeout(3000);
-}
+const browser = await chromium.launch();
+try {
+  if (!JEFE_CORREO || !JEFE_CLAVE) throw new Error('faltan JEFE_CORREO/JEFE_CLAVE');
+  const ctxJefe = await browser.newContext({ viewport: { width: 412, height: 915 } });
+  const jefe = await ctxJefe.newPage();
+  await entrarJefe(jefe);
+  ok('jefe entra con conexion');
+  await visitar(jefe, PANTALLAS_JEFE, 'jefe con conexion');
 
-async function visitBossScreens(page, labelPrefix, expectOffline) {
-  const screens = [
-    { button: /Operaciones/i, name: 'Operaciones' },
-    { button: /Órdenes|Ordenes/i, name: 'Órdenes' },
-    { button: /Caja y tasas/i, name: 'Caja y tasas' },
-    { button: /Trabajadores/i, name: 'Trabajadores' },
-    { button: /Arqueos/i, name: 'Arqueos' },
-    { button: /Sincronización|Sincronizacion/i, name: 'Sincronización' },
-  ];
+  if (MODO === 'reproducir') {
+    const enLogin = await recargarSinConexion(ctxJefe, jefe, 'jefe');
+    let errores = enLogin ? 1 : 0;
+    if (!enLogin) errores += await visitar(jefe, PANTALLAS_JEFE, 'jefe sin conexion');
+    console.log(errores > 0 ? 'RESULTADO: REPRODUCIDO (' + errores + ' fallos sin conexion)' : 'RESULTADO: NO REPRODUCIDO');
+  } else {
+    await crearOrden(jefe, 'Beneficiario Prueba Offline', 1000);
+    ok('jefe crea orden con conexion');
 
-  for (const screen of screens) {
+    const ctxTrab = await browser.newContext({ viewport: { width: 412, height: 915 } });
+    const trab = await ctxTrab.newPage();
+    await entrarTrabajador(trab);
+    ok('trabajador entra con conexion');
+    await visitar(trab, PANTALLAS_TRAB, 'trabajador con conexion');
+
+    await recargarSinConexion(ctxTrab, trab, 'trabajador');
+    await visitar(trab, PANTALLAS_TRAB, 'trabajador sin conexion');
+    await boton(trab, /Órdenes/);
+    await trab.waitForTimeout(1800);
+    const confirmar = trab.getByRole('button', { name: /Confirmar entrega|Confirmar|Entregar/ }).first();
+    if (await confirmar.isVisible().catch(() => false)) {
+      await confirmar.click();
+      await trab.waitForTimeout(1500);
+      ok('trabajador confirma orden sin conexion');
+    } else mal('trabajador confirma orden sin conexion', 'no hay boton de confirmar');
+    await trab.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await trab.waitForTimeout(600);
     try {
-      const back = page.getByRole('button', { name: /volver/i }).first();
-      if (await back.isVisible().catch(() => false)) {
-        await back.click();
-        await page.waitForTimeout(500);
-      }
-      const btn = page.getByRole('button', { name: screen.button }).first();
-      await btn.waitFor({ state: 'visible', timeout: 5000 });
-      await btn.click();
-      await page.waitForTimeout(1500);
-
-      const bad = await hasLoadError(page);
-      if (bad.length > 0) {
-        fail(`${labelPrefix} ${screen.name}`, `Errores visibles: ${bad.join(', ')}`);
-      } else {
-        pass(`${labelPrefix} ${screen.name}`, 'Cargó sin error de carga');
-      }
-
-      if (expectOffline) {
-        const offlineMsg = await visible(page, 'Sin conexión', 1200);
-        const savedMsg = await visible(page, 'datos de la última vez', 1200);
-        if (offlineMsg || savedMsg) pass(`${labelPrefix} ${screen.name}: aviso sin conexión`);
-        else info(`${labelPrefix} ${screen.name}: aviso sin conexión no visible (puede ser normal en esta pantalla)`);
-      }
-
-      const back2 = page.getByRole('button', { name: /volver/i }).first();
-      if (await back2.isVisible().catch(() => false)) {
-        await back2.click();
-        await page.waitForTimeout(500);
-      }
-    } catch (err) {
-      fail(`${labelPrefix} ${screen.name}`, `Excepción: ${err.message}`);
-      try {
-        const back = page.getByRole('button', { name: /volver/i }).first();
-        if (await back.isVisible().catch(() => false)) await back.click();
-      } catch {}
-    }
-  }
-}
-
-async function runReproducir(browser) {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  let reproduced = false;
-  try {
-    info('Modo reproducir', 'Se registrará un jefe falso y se revisará cada pantalla sin conexión');
-    const creds = await registerFakeBoss(page);
-    await page.waitForTimeout(2000);
-    const onLogin = await visible(page, /Entrar|Crear cuenta|Correo/i, 1000);
-    if (onLogin) await loginBoss(page, creds.email, creds.password);
-
-    const inside = await visible(page, /Operaciones|Hola/i, 8000);
-    if (!inside) {
-      info('Reproducir', 'No se pudo entrar con la cuenta nueva (posible activación requerida). Se reporta NO REPRODUCIDO por falta de acceso.');
-      console.log('RESULTADO: NO REPRODUCIDO');
-      await context.close();
-      return;
-    }
-
-    await visitBossScreens(page, 'Con conexión', false);
-    await context.setOffline(true);
-    info('Contexto sin conexión', 'Activado');
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-    await page.waitForTimeout(2000);
-
-    const stillInside = await visible(page, /Operaciones|Hola|Sin conexión/i, 8000);
-    if (!stillInside && await visible(page, /Entrar|Correo/i, 2000)) {
-      fail('Sesión sin conexión', 'La app sacó al usuario al login al recargar sin conexión');
-      reproduced = true;
-    } else {
-      pass('Sesión sin conexión', 'La app no sacó al usuario al login');
-    }
-
-    const beforeFails = results.filter((r) => r.status === 'FAIL').length;
-    await visitBossScreens(page, 'Sin conexión', true);
-    const afterFails = results.filter((r) => r.status === 'FAIL').length;
-    if (afterFails > beforeFails) reproduced = true;
-  } catch (err) {
-    fail('Reproducir', `Error inesperado: ${err.message}`);
-    reproduced = true;
-  } finally {
-    await context.close();
-  }
-  console.log(`RESULTADO: ${reproduced ? 'REPRODUCIDO' : 'NO REPRODUCIDO'}`);
-}
-
-async function runCompleto(browser) {
-  if (!JEFE_CORREO || !JEFE_CLAVE) {
-    fail('Modo completo', 'Faltan JEFE_CORREO y JEFE_CLAVE');
-    process.exit(1);
-  }
-
-  const bossContext = await browser.newContext();
-  const bossPage = await bossContext.newPage();
-  let workerContext;
-
-  try {
-    info('Modo completo', 'Iniciando prueba de jefe');
-    await loginBoss(bossPage, JEFE_CORREO, JEFE_CLAVE);
-    const inside = await visible(bossPage, /Operaciones|Hola/i, 8000);
-    if (!inside) {
-      fail('Login jefe', 'No se pudo entrar como jefe con las credenciales dadas');
-      console.log('RESULTADO: FAIL');
-      process.exit(1);
-    }
-    pass('Login jefe', 'Entró correctamente');
-
-    await visitBossScreens(bossPage, 'Jefe con conexión', false);
-
-    await bossContext.setOffline(true);
-    info('Jefe sin conexión', 'Activado');
-    await bossPage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-    await bossPage.waitForTimeout(2000);
-
-    const stillInsideBoss = await visible(bossPage, /Operaciones|Hola|Sin conexión/i, 8000);
-    if (!stillInsideBoss && await visible(bossPage, /Entrar|Correo/i, 2000)) {
-      fail('Jefe sesión sin conexión', 'Se sacó al jefe al login');
-    } else {
-      pass('Jefe sesión sin conexión', 'Sigue dentro sin conexión');
-    }
-
-    await visitBossScreens(bossPage, 'Jefe sin conexión', true);
-
+      const montos = trab.getByLabel(/Monto/);
+      await montos.last().fill('5000');
+      await trab.getByRole('button', { name: /Solicitar/ }).last().click();
+      await trab.waitForTimeout(1500);
+      ok('trabajador solicita fondo sin conexion');
+    } catch (e) { mal('trabajador solicita fondo sin conexion', String(e.message || e).slice(0, 160)); }
+    await volver(trab);
+    await boton(trab, /Arqueos/);
+    await trab.waitForTimeout(1500);
     try {
-      const back = bossPage.getByRole('button', { name: /volver/i }).first();
-      if (await back.isVisible().catch(() => false)) await back.click();
-      await bossPage.getByRole('button', { name: /Operaciones/i }).first().click();
-      await bossPage.waitForTimeout(1500);
-      const amount = bossPage.locator('#operation-amount');
-      if (await amount.isVisible().catch(() => false)) {
-        await amount.fill('1');
-        await bossPage.getByRole('button', { name: /registrar|guardar pendiente/i }).first().click();
-        await bossPage.waitForTimeout(2000);
-        const pendingVisible = await visible(bossPage, /pendiente|guardada|Sin conexión/i, 4000);
-        if (pendingVisible) pass('Jefe compra sin conexión', 'Operación guardada/mostrada como pendiente');
-        else fail('Jefe compra sin conexión', 'No se vio confirmación de pendiente');
-      } else {
-        info('Jefe compra sin conexión', 'No se encontró formulario de operación');
-      }
-    } catch (err) {
-      fail('Jefe compra sin conexión', err.message);
-    }
+      await trab.getByLabel(/Contado/).fill('0');
+      await boton(trab, /Guardar arqueo/);
+      await trab.waitForTimeout(1500);
+      ok('trabajador hace arqueo sin conexion');
+    } catch (e) { mal('trabajador hace arqueo sin conexion', String(e.message || e).slice(0, 160)); }
+    await volver(trab);
 
-    if (TRABAJADOR_TELEFONO && TRABAJADOR_PIN) {
-      workerContext = await browser.newContext();
-      const workerPage = await workerContext.newPage();
-      await gotoHome(workerPage);
-      await clickIfVisible(workerPage, 'button', /trabajador/i, 2000);
-      await workerPage.waitForTimeout(500);
-      const phoneInput = workerPage.locator('input[inputmode="numeric"], input[type="tel"], input[name="phone"]').first();
-      if (await phoneInput.isVisible().catch(() => false)) await phoneInput.fill(TRABAJADOR_TELEFONO);
-      const pinInput = workerPage.locator('input[type="password"], input[inputmode="numeric"]').nth(0);
-      if (await pinInput.isVisible().catch(() => false)) await pinInput.fill(TRABAJADOR_PIN);
-      const codeInput = workerPage.locator('input[name*="code"], input[placeholder*="código"], input[placeholder*="codigo"]').first();
-      if (await codeInput.isVisible().catch(() => false) && CODIGO_INVITACION) await codeInput.fill(CODIGO_INVITACION);
-      const submit = workerPage.getByRole('button', { name: /entrar|registr|activar/i }).first();
-      if (await submit.isVisible().catch(() => false)) await submit.click();
-      await workerPage.waitForTimeout(3000);
-
-      const workerInside = await visible(workerPage, /Operaciones|Órdenes|Ordenes|Hola/i, 8000);
-      if (workerInside) {
-        pass('Login trabajador', 'Entró correctamente');
-        await workerContext.setOffline(true);
-        await workerPage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-        await workerPage.waitForTimeout(2000);
-        const stillInsideWorker = await visible(workerPage, /Operaciones|Hola|Sin conexión/i, 8000);
-        if (!stillInsideWorker && await visible(workerPage, /Entrar|Teléfono/i, 2000)) {
-          fail('Trabajador sesión sin conexión', 'Se sacó al trabajador al login');
-        } else {
-          pass('Trabajador sesión sin conexión', 'Sigue dentro');
-        }
-        await workerContext.setOffline(false);
-      } else {
-        fail('Login trabajador', 'No se pudo entrar como trabajador');
-      }
-      await workerContext.close();
-      workerContext = null;
-    } else {
-      info('Trabajador', 'Se omitió prueba de trabajador (faltan datos)');
-    }
-
-    await bossContext.setOffline(false);
-    info('Jefe vuelve a conexión', 'Activado');
-    await bossPage.waitForTimeout(3000);
+    await recargarSinConexion(ctxJefe, jefe, 'jefe');
+    await visitar(jefe, PANTALLAS_JEFE, 'jefe sin conexion');
+    await boton(jefe, /Operaciones/);
+    await jefe.waitForTimeout(1800);
     try {
-      const back = bossPage.getByRole('button', { name: /volver/i }).first();
-      if (await back.isVisible().catch(() => false)) await back.click();
-      await bossPage.getByRole('button', { name: /Sincronización|Sincronizacion/i }).first().click();
-      await bossPage.waitForTimeout(1500);
-      await bossPage.getByRole('button', { name: /Sincronizar ahora/i }).first().click();
-      await bossPage.waitForTimeout(4000);
-      if (await visible(bossPage, /Sincronización completa|enviado/i, 5000)) {
-        pass('Sincronización jefe', 'Se sincronizaron pendientes');
-      } else {
-        info('Sincronización jefe', 'No se confirmó mensaje de éxito (revisar manualmente)');
-      }
-    } catch (err) {
-      info('Sincronización jefe', err.message);
-    }
-  } catch (err) {
-    fail('Modo completo', `Error inesperado: ${err.message}`);
-  } finally {
-    if (workerContext) await workerContext.close().catch(() => {});
-    await bossContext.close();
+      await jefe.getByLabel(/Moneda/).first().selectOption('USD');
+      await jefe.getByLabel(/Monto en USD/).fill('10');
+      await boton(jefe, /Registrar compra/);
+      await jefe.waitForTimeout(2000);
+      const t = await texto(jefe);
+      if (/pendiente|guardad|sin conexi/i.test(t)) ok('jefe compra sin conexion', 'queda pendiente visible');
+      else mal('jefe compra sin conexion', 'no se ve pendiente');
+    } catch (e) { mal('jefe compra sin conexion', String(e.message || e).slice(0, 160)); }
+    await volver(jefe);
+    try {
+      await crearOrden(jefe, 'Beneficiario Offline Encolado', 500);
+      ok('jefe crea orden sin conexion');
+    } catch (e) { mal('jefe crea orden sin conexion', String(e.message || e).slice(0, 160)); }
+
+    await ctxTrab.setOffline(false);
+    await ctxJefe.setOffline(false);
+    await jefe.waitForTimeout(10000);
+    await jefe.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    await jefe.waitForTimeout(3000);
+    const inicio = await texto(jefe);
+    info('saldos jefe tras sincronizar', inicio.replace(/\s+/g, ' ').slice(0, 300));
+    if (/97[.\s]?200/.test(inicio)) ok('saldo CUP cuadra', '100000 - 10x280 = 97200');
+    else mal('saldo CUP cuadra', 'no se ve 97200');
+    if (/1[.\s]?010/.test(inicio)) ok('saldo USD cuadra', '1000 + 10 = 1010');
+    else mal('saldo USD cuadra', 'no se ve 1010');
+    await boton(jefe, /Órdenes/);
+    await jefe.waitForTimeout(2500);
+    await jefe.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await jefe.waitForTimeout(800);
+    const ordenes = await texto(jefe);
+    const veces = (ordenes.match(/Beneficiario Offline Encolado/g) || []).length;
+    if (veces === 1) ok('orden offline sincroniza una sola vez');
+    else mal('orden offline sincroniza una sola vez', 'aparece ' + veces + ' veces');
+    if (/Beneficiario Prueba Offline/.test(ordenes) && /Entregada/.test(ordenes)) ok('orden confirmada offline aparece entregada');
+    else mal('orden confirmada offline aparece entregada', 'no se ve entregada');
+    if (/[Ss]olicitud/.test(ordenes)) ok('solicitud offline llega al jefe');
+    else mal('solicitud offline llega al jefe', 'no se ve solicitud');
   }
-
-  const fails = results.filter((r) => r.status === 'FAIL').length;
-  console.log(`RESULTADO: ${fails === 0 ? 'PASS' : 'FAIL'} (${fails} fallos)`);
-  process.exit(fails === 0 ? 0 : 1);
+} catch (e) {
+  mal('ejecucion', String(e.message || e).slice(0, 300));
+} finally {
+  await browser.close();
 }
-
-async function main() {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    if (MODO === 'completo') await runCompleto(browser);
-    else {
-      await runReproducir(browser);
-      process.exit(0);
-    }
-  } finally {
-    await browser.close();
-  }
-}
-
-main().catch((err) => {
-  console.error('ERROR FATAL:', err);
-  process.exit(1);
-});
+console.log('FALLOS TOTALES: ' + fallos);
+if (MODO !== 'reproducir' && fallos > 0) process.exit(1);
