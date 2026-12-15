@@ -12,8 +12,8 @@ function onlyCode(value, maxLength) {
 }
 
 // Vista de jefe sin activar: modo lectura. Ve saldos y tasas, pero no puede
-// hacer nada. Aquí pega el código que le dio Frank después de pagar y la
-// app pasa sola a modo completo. Frank, además, ve aquí los códigos
+// hacer nada. Aquí pega el código que le entregó el administrador del sistema después de pagar y la
+// app pasa sola a modo completo. El administrador del sistema, además, ve aquí los códigos
 // pendientes de los jefes que se registraron.
 export default function ActivationGate({ session, onActivated, onLogout }) {
   const [state, setState] = useState(null);
@@ -59,7 +59,7 @@ export default function ActivationGate({ session, onActivated, onLogout }) {
   async function handleSubmit(event) {
     event.preventDefault();
     if (code.trim().length < 6) {
-      setError('Ingresa el código completo que te dio Frank.');
+      setError('Ingresa el código completo que te entregó el administrador del sistema.');
       return;
     }
     setError('');
@@ -105,7 +105,7 @@ export default function ActivationGate({ session, onActivated, onLogout }) {
             type="text"
             inputMode="text"
             autoComplete="one-time-code"
-            placeholder="El código que te dio Frank"
+            placeholder="El código que te entregó el administrador del sistema"
             maxLength={8}
             value={code}
             onChange={(event) => {
@@ -114,7 +114,7 @@ export default function ActivationGate({ session, onActivated, onLogout }) {
             }}
           />
           <small>
-            Frank te lo da después de que pagues. El código es solo para ti y no
+            El administrador del sistema te lo entrega después de que pagues. El código es solo para ti y no
             vence mientras tu registro exista.
           </small>
         </div>
@@ -132,7 +132,7 @@ export default function ActivationGate({ session, onActivated, onLogout }) {
 
       {admin && (
         <section className="real-block" aria-labelledby="admin-codes-title">
-          <h2 id="admin-codes-title">Códigos de activación (solo Frank)</h2>
+          <h2 id="admin-codes-title">Códigos de activación (solo administrador del sistema)</h2>
           {codesError ? (
             <p className="form-error" role="alert">
               {codesError}
