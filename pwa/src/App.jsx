@@ -112,7 +112,7 @@ function Welcome({
           Sincronización
         </button>
         {isReal && isBoss && isSuperAdmin && (
-          <button className="btn btn-primary" type="button" onClick={onOpenSuperAdmin}>
+          <button className="btn" type="button" onClick={onOpenSuperAdmin}>
             Panel de super admin: códigos pendientes
           </button>
         )}
