@@ -63,8 +63,8 @@ export default function Workers({ session, onBack }) {
       setRealError('El teléfono debe tener 8 dígitos.');
       return;
     }
-    if (!hasSupabase) {
-      setRealError('Sin conexión a Supabase: no se puede crear la invitación ahora.');
+    if (!navigator.onLine || !hasSupabase) {
+      setRealError('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
       return;
     }
 
@@ -78,7 +78,12 @@ export default function Workers({ session, onBack }) {
       setRealPhone('');
     } catch (invitationError) {
       setRealInvite(null);
-      setRealError(invitationError.message || 'No se pudo crear la invitación.');
+      const msg = String(invitationError?.message || '');
+      if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.toLowerCase().includes('conexi')) {
+        setRealError('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
+      } else {
+        setRealError(invitationError.message || 'No se pudo crear la invitación.');
+      }
     } finally {
       setRealWorking(false);
     }

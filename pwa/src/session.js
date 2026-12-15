@@ -65,6 +65,11 @@ export function loadActiveSession() {
   return loadRealSession();
 }
 
+export function getSessionScope(session = loadRealSession()) {
+  if (!session) return null;
+  return { userId: session.userId || '', orgId: session.orgId || '' };
+}
+
 export function clearSession() {
   // También se borra la clave vieja del modo Local, por si algún teléfono
   // la tiene guardada de una versión anterior.

@@ -10,12 +10,17 @@ import RealSummary from './RealSummary.jsx';
 import CajaYTasas from './CajaYTasas.jsx';
 import ActivationGate from './ActivationGate.jsx';
 import SuperAdminPanel from './SuperAdminPanel.jsx';
-import { clearSession, createRealSession, loadActiveSession } from './session.js';
+import OfflineBanner from './OfflineBanner.jsx';
+import { clearSession, createRealSession, loadActiveSession, getSessionScope } from './session.js';
 import { fetchActivationState, isPlatformAdmin, signOutReal } from './auth.js';
 import { supabase } from './supabase.js';
 import { syncPendingItems } from './sync.js';
 import { countPendingItems, loadSyncQueue } from './syncQueue.js';
 import { useOnlineStatus } from './useOnline.js';
+import { clearCacheForScope, reportOfflineStatus, isNetworkError } from './offlineCache.js';
+import { fetchBalances, fetchMonedas, fetchActiveRates } from './realData.js';
+import { fetchRealOrders, fetchSolicitudes, fetchRealWorkers } from './realOrders.js';
+import { fetchRealArqueos, fetchRealPeriodData } from './realArqueos.js';
 
 function Welcome({
   session,
@@ -136,18 +141,59 @@ export default function App() {
   const [pendingCount, setPendingCount] = useState(() => countPendingItems(loadSyncQueue()));
   const online = useOnlineStatus();
 
+  // Mantener contador de pendientes visible globalmente.
+  useEffect(() => {
+    reportOfflineStatus({ pendingCount, offline: !online });
+  }, [pendingCount, online]);
+
+  // Precarga de datos principales (calienta cache) para uso offline.
+  useEffect(() => {
+    if (!online || !session || session.kind !== 'real') return undefined;
+    let active = true;
+    const scope = getSessionScope(session);
+    const tasks = [
+      () => fetchMonedas(scope),
+      () => fetchActiveRates(scope),
+      () => fetchBalances(scope),
+      () => fetchRealOrders(session, scope),
+      () => fetchSolicitudes(session, scope),
+      () => fetchRealArqueos(scope),
+      () => fetchRealPeriodData(session, scope),
+    ];
+    if (session.role === 'jefe') {
+      tasks.push(() => fetchRealWorkers(session, scope));
+    }
+    (async () => {
+      for (const task of tasks) {
+        if (!active) return;
+        try {
+          await task();
+        } catch {
+          // Precarga silenciosa: no bloquear la app.
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [online, session?.userId, session?.role, session?.orgId]);
+
   // Al volver internet, intentar enviar los pendientes solos, sin borrar
-  // nada si falla: quedan pendientes para el próximo intento.
+  // nada si falla: quedan pendientes para el próximo intento. Luego refrescar.
   useEffect(() => {
     if (!online || !session) return undefined;
     let active = true;
-    syncPendingItems()
-      .then((result) => {
-        if (active) setPendingCount(countPendingItems(result.queue));
-      })
-      .catch(() => {
+    (async () => {
+      try {
+        const result = await syncPendingItems();
+        if (active) {
+          setPendingCount(countPendingItems(result.queue));
+          reportOfflineStatus({ pendingCount: countPendingItems(result.queue), offline: false, usingCache: false });
+        }
+      } catch {
         if (active) setPendingCount(countPendingItems(loadSyncQueue()));
-      });
+      }
+    })();
     return () => {
       active = false;
     };
@@ -159,18 +205,27 @@ export default function App() {
 
     let active = true;
 
-    supabase.auth
-      .getSession()
-      .then(({ data }) => {
-        if (active && !data?.session) {
-          clearSession();
-          setSession(null);
-          setView('welcome');
+    (async () => {
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (!active) return;
+        if (error) {
+          // Si falla por red, conservar sesión local.
+          if (isNetworkError(error) || !navigator.onLine) return;
+          return;
         }
-      })
-      .catch(() => {
-        // Si no se puede verificar la sesión por red, se conserva la local.
-      });
+        if (data?.session) return;
+        // Sin sesión devuelta: si estamos sin conexión, conservar sesión local.
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        // Con conexión y sin sesión real: cerrar.
+        clearSession();
+        setSession(null);
+        setView('welcome');
+      } catch (err) {
+        // Falla de red al restaurar: conservar sesión local.
+        if (isNetworkError(err) || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+      }
+    })();
 
     return () => {
       active = false;
@@ -185,8 +240,11 @@ export default function App() {
   }
 
   function handleLogout() {
+    const scope = getSessionScope(session);
     clearSession();
-    signOutReal();
+    if (scope) clearCacheForScope({ scope });
+    reportOfflineStatus({ usingCache: false, savedAt: null, pendingCount: 0 });
+    signOutReal().catch(() => {});
     setSession(null);
     setView('welcome');
   }
@@ -201,8 +259,11 @@ export default function App() {
         setSession(nextSession);
         setView('welcome');
       }
-    } catch {
-      // Si no se puede releer por red, salir y volver a entrar lo confirma.
+    } catch (err) {
+      // Si no se puede releer por red, no cerrar sesión: conservar local.
+      if (isNetworkError(err) || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        return;
+      }
       handleLogout();
     }
   }
@@ -222,6 +283,7 @@ export default function App() {
 
   return (
     <main className="app">
+      {session && <OfflineBanner />}
       {!session ? (
         <Login onLogin={handleLogin} />
       ) : view === 'workers' ? (

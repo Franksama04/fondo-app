@@ -23,6 +23,7 @@ import {
 } from './realOrders.js';
 import { countPendingItems, loadSyncQueue } from './syncQueue.js';
 import { isOnline, useOnlineStatus } from './useOnline.js';
+import { getOfflineStatus, OFFLINE_STATUS_EVENT, formatSavedAt } from './offlineCache.js';
 
 // Órdenes REALES (Supabase, migración 0006). Del jefe al trabajador:
 // el jefe crea la orden para un trabajador concreto; el trabajador la ve,
@@ -49,6 +50,79 @@ function currencyOf(order) {
   const moneda = order?.monedas;
   if (Array.isArray(moneda)) return moneda[0]?.codigo || '';
   return moneda?.codigo || '';
+}
+
+function mergePendingOrders(serverOrders, queue, session) {
+  const pending = (queue || []).filter((item) => item.status === 'pendiente');
+  const byId = new Set((serverOrders || []).map((o) => o.id));
+  const merged = [...(serverOrders || [])];
+
+  for (const item of pending) {
+    const d = item.data || {};
+    if (item.type === 'orden_crear') {
+      if (byId.has(d.id)) continue;
+      merged.unshift({
+        id: d.id,
+        codigo: 'PENDIENTE',
+        trabajador_id: d.trabajador_id,
+        beneficiario_nombre: d.beneficiario_nombre,
+        beneficiario_telefono: d.beneficiario_telefono,
+        beneficiario_direccion: d.beneficiario_direccion,
+        moneda_id: d.moneda_id,
+        monto: d.monto,
+        nota: d.nota,
+        estado: 'pendiente',
+        creada_en: d.ocurrio_en || item.createdAt,
+        completada_en: null,
+        motivo_fallo: null,
+        motivo_cancelacion: null,
+        monedas: { codigo: d.moneda_codigo || '' },
+        _pending: true,
+        _pendingLabel: 'Pendiente de enviar',
+      });
+      byId.add(d.id);
+    } else if (item.type === 'orden_confirmar') {
+      const idx = merged.findIndex((o) => o.id === d.orden_id);
+      if (idx >= 0) merged[idx] = { ...merged[idx], estado: 'completada', _pending: true, _pendingLabel: 'Entrega pendiente de enviar' };
+    } else if (item.type === 'orden_fallida') {
+      const idx = merged.findIndex((o) => o.id === d.orden_id);
+      if (idx >= 0) merged[idx] = { ...merged[idx], estado: 'fallida', motivo_fallo: d.motivo, _pending: true, _pendingLabel: 'Marcado pendiente de enviar' };
+    } else if (item.type === 'orden_cancelar') {
+      const idx = merged.findIndex((o) => o.id === d.orden_id);
+      if (idx >= 0) merged[idx] = { ...merged[idx], estado: 'cancelada', motivo_cancelacion: d.motivo, _pending: true, _pendingLabel: 'Cancelación pendiente de enviar' };
+    }
+  }
+
+  // solicitudes pendientes locales
+  return merged;
+}
+
+function mergePendingSolicitudes(server, queue) {
+  const pending = (queue || []).filter((item) => item.status === 'pendiente');
+  const byId = new Set((server || []).map((s) => s.id));
+  const merged = [...(server || [])];
+  for (const item of pending) {
+    const d = item.data || {};
+    if (item.type === 'solicitud_fondo') {
+      if (byId.has(d.id)) continue;
+      merged.unshift({
+        id: d.id,
+        moneda_id: d.moneda_id,
+        monto: d.monto,
+        nota: d.nota,
+        estado: 'pendiente',
+        creada_en: d.ocurrio_en || item.createdAt,
+        respuesta: null,
+        monedas: { codigo: d.moneda_codigo || '' },
+        _pending: true,
+      });
+      byId.add(d.id);
+    } else if (item.type === 'resolver_fondo') {
+      const idx = merged.findIndex((s) => s.id === d.solicitud_id);
+      if (idx >= 0) merged[idx] = { ...merged[idx], estado: d.aprobar ? 'aprobada' : 'rechazada', _pending: true };
+    }
+  }
+  return merged;
 }
 
 export default function Orders({ session, onBack }) {
@@ -84,23 +158,27 @@ export default function Orders({ session, onBack }) {
   // Cuando confirmar falla por fondo, se ofrece pedir fondo por esa orden.
   const [fundOffer, setFundOffer] = useState(null);
 
+  const [savedAt, setSavedAt] = useState(() => getOfflineStatus().savedAt);
+
   async function reload() {
     setLoading(true);
     setLoadError('');
     try {
+      const scope = session?.userId ? { userId: session.userId, orgId: session.orgId || '' } : undefined;
       const [loadedMonedas, loadedBalances, loadedOrders, loadedSolicitudes] = await Promise.all([
-        fetchMonedas(),
-        fetchBalances(),
-        fetchRealOrders(session),
-        fetchSolicitudes(session),
+        fetchMonedas(scope),
+        fetchBalances(scope),
+        fetchRealOrders(session, scope),
+        fetchSolicitudes(session, scope),
       ]);
       setMonedas(loadedMonedas);
       setBalances(loadedBalances);
       setOrders(loadedOrders);
       setSolicitudes(loadedSolicitudes);
+      setSavedAt(getOfflineStatus().savedAt);
       setCurrency((current) => current || loadedMonedas.find((m) => m.codigo === 'USD')?.id || loadedMonedas[0]?.id || '');
       if (isBoss) {
-        const loadedWorkers = await fetchRealWorkers(session);
+        const loadedWorkers = await fetchRealWorkers(session, scope);
         setWorkers(loadedWorkers);
         setWorkerId((current) => current || loadedWorkers[0]?.id || '');
       }
@@ -120,13 +198,26 @@ export default function Orders({ session, onBack }) {
     setPendingCount(countPendingItems(loadSyncQueue()));
   }, [online, formSuccess, feedback]);
 
+  useEffect(() => {
+    function handleStatus() {
+      setSavedAt(getOfflineStatus().savedAt);
+      if (navigator.onLine) reload();
+    }
+    window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+    window.addEventListener('online', handleStatus);
+    return () => {
+      window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+      window.removeEventListener('online', handleStatus);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const selectedWorker = workers.find((w) => w.id === workerId) || null;
   const selectedMoneda = monedas.find((m) => m.id === currency) || null;
   const myBalances = balances.filter((b) => {
     if (isBoss) return b.tipo === 'central';
     return b.trabajador_id === session?.userId;
   });
-  const pendingSolicitudes = solicitudes.filter((s) => s.estado === 'pendiente');
 
   function clearFormMessages() {
     setFormError('');
@@ -162,6 +253,7 @@ export default function Orders({ session, onBack }) {
     const payload = buildCreateOrderPayload({
       trabajadorId: workerId,
       monedaId: currency,
+      monedaCodigo: selectedMoneda?.codigo || '',
       montoCents: parsedCents,
       beneficiario: beneficiary,
       telefono: phone,
@@ -337,7 +429,10 @@ export default function Orders({ session, onBack }) {
     }
   }
 
-  const visibleOrders = [...orders];
+  const queue = loadSyncQueue();
+  const visibleOrders = mergePendingOrders([...orders], queue, session);
+  const visibleSolicitudes = mergePendingSolicitudes(solicitudes, queue);
+  const pendingSolicitudes = visibleSolicitudes.filter((s) => s.estado === 'pendiente');
 
   return (
     <section className="card orders" aria-labelledby="orders-title">
@@ -357,13 +452,14 @@ export default function Orders({ session, onBack }) {
 
       {!online && (
         <p className="connection-note" role="status">
-          Sin conexión ahora mismo: lo que registres quedará pendiente en este
-          dispositivo y se enviará solo cuando vuelva internet. Nada se pierde.
+          Sin conexión. Mostrando los datos de la última vez que hubo conexión
+          {formatSavedAt(savedAt) ? ` (${formatSavedAt(savedAt)})` : ''}. Lo que hagas
+          se guardará en este equipo y se enviará al volver la conexión.
         </p>
       )}
-      {online && pendingCount > 0 && (
+      {pendingCount > 0 && (
         <p className="hint" role="status">
-          Tienes {pendingCount} pendiente(s) de sincronizar. Ve a Sincronización para enviarlos.
+          Tienes {pendingCount} cambio(s) pendiente(s) de enviar. Se enviarán solos al volver la conexión.
         </p>
       )}
 
@@ -612,6 +708,7 @@ export default function Orders({ session, onBack }) {
                           <span className={`order-status order-status-${order.estado === 'completada' ? 'delivered' : order.estado === 'fallida' ? 'failed' : order.estado === 'cancelada' ? 'cancelled' : 'pending'}`}>
                             {STATUS_LABELS[order.estado] || order.estado}
                           </span>
+                          {order._pending && <span className="sync-badge">Pendiente de enviar</span>}
                           <h3 className="order-beneficiary">{order.beneficiario_nombre}</h3>
                         </div>
                         <strong className="order-amount">

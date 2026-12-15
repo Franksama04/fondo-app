@@ -1293,3 +1293,23 @@ body {
   gap: 8px;
   margin: 4px 0 12px;
 }
+
+.offline-banner-wrap {
+  width: min(100%, 620px);
+  margin: 0 auto 0.6rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.sync-badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #fff7ed;
+  color: #9a3412;
+  border: 1px solid #fdba74;
+  vertical-align: middle;
+}

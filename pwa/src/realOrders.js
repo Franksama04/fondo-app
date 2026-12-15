@@ -1,6 +1,8 @@
 import { supabase } from './supabase.js';
 import { enqueueSyncItem } from './syncQueue.js';
 import { isOnline } from './useOnline.js';
+import { cachedReadData, isNetworkError as isCacheNetworkError } from './offlineCache.js';
+import { loadActiveSession } from './session.js';
 
 // Órdenes REALES (Supabase, migración 0006). Firmas leídas de
 // supabase/migrations/0006_rpc_ordenes.sql, sin inventar parámetros:
@@ -42,6 +44,28 @@ import { isOnline } from './useOnline.js';
 // reenvía solo cuando vuelve internet. Las RPC son idempotentes por id,
 // así que reintentar nunca duplica.
 
+const READ_TIMEOUT_MS = 12000;
+
+function getScope(scope, session) {
+  if (scope && scope.userId) return scope;
+  const s = session || loadActiveSession();
+  if (s?.userId) return { userId: s.userId, orgId: s.orgId || '' };
+  return { userId: 'anon', orgId: 'none' };
+}
+
+function requireSupabase() {
+  if (!supabase) {
+    const err = new Error('Sin conexión a Supabase.');
+    err.isOfflineCache = true;
+    throw err;
+  }
+}
+
+function throwIfReal(error, fallback) {
+  if (error && isCacheNetworkError(error)) throw error;
+  throw new Error(error?.message || fallback);
+}
+
 function newUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -63,6 +87,9 @@ export function formatOrderMoney(cents, currency) {
 
 function rpcMessage(error, fallback) {
   const message = String(error?.message || '');
+  if (isNetworkError(error) || message.includes('Failed to fetch') || message.includes('NetworkError')) {
+    return 'No se pudo conectar. Revisa tu conexión a internet e inténtalo de nuevo.';
+  }
   if (message.includes('SALDO_INSUFICIENTE')) {
     return 'No hay fondo suficiente en la caja del trabajador para esta entrega. Pide fondo al jefe.';
   }
@@ -93,7 +120,11 @@ function isNetworkError(error) {
   return (
     message.includes('Failed to fetch') ||
     message.includes('NetworkError') ||
-    message.includes('Sin conexión')
+    message.includes('Sin conexión') ||
+    message.includes('sin conexión') ||
+    message.includes('TimeoutError') ||
+    message.includes('Tiempo de espera agotado') ||
+    isCacheNetworkError(error)
   );
 }
 
@@ -102,58 +133,82 @@ function isNetworkError(error) {
 // suyas). Nunca se escribe directo en las tablas.
 // ---------------------------------------------------------------------------
 
-export async function fetchRealOrders(session) {
-  if (!supabase) throw new Error('Sin conexión a Supabase.');
+export async function fetchRealOrders(session, scope) {
+  const resolvedScope = getScope(scope, session);
+  return cachedReadData({
+    scope: resolvedScope,
+    resource: 'orders',
+    params: { role: session?.role, userId: session?.userId || null },
+    timeoutMs: READ_TIMEOUT_MS,
+    fetcher: async () => {
+      requireSupabase();
+      let query = supabase
+        .from('ordenes')
+        .select(
+          'id, codigo, trabajador_id, beneficiario_nombre, beneficiario_telefono, ' +
+            'beneficiario_direccion, moneda_id, monto, nota, estado, creada_en, ' +
+            'completada_en, motivo_fallo, motivo_cancelacion, operacion_id, conflicto, ' +
+            'monedas(codigo)',
+        )
+        .order('creada_en', { ascending: false })
+        .limit(50);
 
-  let query = supabase
-    .from('ordenes')
-    .select(
-      'id, codigo, trabajador_id, beneficiario_nombre, beneficiario_telefono, ' +
-        'beneficiario_direccion, moneda_id, monto, nota, estado, creada_en, ' +
-        'completada_en, motivo_fallo, motivo_cancelacion, operacion_id, conflicto, ' +
-        'monedas(codigo)',
-    )
-    .order('creada_en', { ascending: false })
-    .limit(50);
+      if (session?.role === 'trabajador') query = query.eq('trabajador_id', session.userId);
 
-  if (session?.role === 'trabajador') query = query.eq('trabajador_id', session.userId);
-
-  const { data, error } = await query;
-  if (error) throw new Error(error.message || 'No se pudieron leer las órdenes.');
-  return Array.isArray(data) ? data : [];
+      const { data, error } = await query;
+      if (error) throwIfReal(error, 'No se pudieron leer las órdenes.');
+      return Array.isArray(data) ? data : [];
+    },
+  });
 }
 
-export async function fetchRealWorkers(session) {
-  if (!supabase) throw new Error('Sin conexión a Supabase.');
+export async function fetchRealWorkers(session, scope) {
+  const resolvedScope = getScope(scope, session);
+  return cachedReadData({
+    scope: resolvedScope,
+    resource: 'workers',
+    params: { orgId: session?.orgId || null },
+    timeoutMs: READ_TIMEOUT_MS,
+    fetcher: async () => {
+      requireSupabase();
+      const { data, error } = await supabase
+        .from('perfiles')
+        .select('id, nombre, telefono, rol, estado')
+        .eq('org_id', session.orgId)
+        .eq('rol', 'trabajador')
+        .order('nombre', { ascending: true });
 
-  const { data, error } = await supabase
-    .from('perfiles')
-    .select('id, nombre, telefono, rol, estado')
-    .eq('org_id', session.orgId)
-    .eq('rol', 'trabajador')
-    .order('nombre', { ascending: true });
-
-  if (error) throw new Error(error.message || 'No se pudieron leer los trabajadores.');
-  return Array.isArray(data) ? data : [];
+      if (error) throwIfReal(error, 'No se pudieron leer los trabajadores.');
+      return Array.isArray(data) ? data : [];
+    },
+  });
 }
 
-export async function fetchSolicitudes(session) {
-  if (!supabase) throw new Error('Sin conexión a Supabase.');
+export async function fetchSolicitudes(session, scope) {
+  const resolvedScope = getScope(scope, session);
+  return cachedReadData({
+    scope: resolvedScope,
+    resource: 'solicitudes',
+    params: { role: session?.role, userId: session?.userId || null },
+    timeoutMs: READ_TIMEOUT_MS,
+    fetcher: async () => {
+      requireSupabase();
+      let query = supabase
+        .from('solicitudes_fondo')
+        .select(
+          'id, trabajador_id, moneda_id, monto, nota, estado, creada_en, respuesta, ' +
+            'monedas(codigo)',
+        )
+        .order('creada_en', { ascending: false })
+        .limit(20);
 
-  let query = supabase
-    .from('solicitudes_fondo')
-    .select(
-      'id, trabajador_id, moneda_id, monto, nota, estado, creada_en, respuesta, ' +
-        'monedas(codigo)',
-    )
-    .order('creada_en', { ascending: false })
-    .limit(20);
+      if (session?.role === 'trabajador') query = query.eq('trabajador_id', session.userId);
 
-  if (session?.role === 'trabajador') query = query.eq('trabajador_id', session.userId);
-
-  const { data, error } = await query;
-  if (error) throw new Error(error.message || 'No se pudieron leer las solicitudes de fondo.');
-  return Array.isArray(data) ? data : [];
+      const { data, error } = await query;
+      if (error) throwIfReal(error, 'No se pudieron leer las solicitudes de fondo.');
+      return Array.isArray(data) ? data : [];
+    },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -169,6 +224,7 @@ export function buildCreateOrderPayload({
   telefono,
   direccion,
   nota,
+  monedaCodigo,
 }) {
   const id = newUuid();
   return {
@@ -178,10 +234,11 @@ export function buildCreateOrderPayload({
     beneficiario_telefono: String(telefono || '').trim(),
     beneficiario_direccion: String(direccion || '').trim(),
     moneda_id: monedaId,
+    moneda_codigo: monedaCodigo || '',
     monto: montoCents,
     nota: String(nota || '').trim() || null,
     ocurrio_en: new Date().toISOString(),
-    etiqueta: `${String(beneficiario || '').trim()} · ${formatOrderMoney(montoCents, '')}`,
+    etiqueta: `${String(beneficiario || '').trim()} · ${formatOrderMoney(montoCents, monedaCodigo || '')}`,
   };
 }
 

@@ -4,6 +4,7 @@ import { parseMoneyToCents } from './caja.js';
 import { submitRealOperation } from './realOperations.js';
 import { countPendingItems, loadSyncQueue } from './syncQueue.js';
 import { isOnline, useOnlineStatus } from './useOnline.js';
+import { getOfflineStatus, OFFLINE_STATUS_EVENT, formatSavedAt } from './offlineCache.js';
 
 const TYPE_LABELS = {
   venta_divisa: 'Vender divisa',
@@ -40,6 +41,7 @@ export default function Operations({ session, onBack }) {
   const [rates, setRates] = useState([]);
   const [balances, setBalances] = useState([]);
   const [pendingCount, setPendingCount] = useState(() => countPendingItems(loadSyncQueue()));
+  const [savedAt, setSavedAt] = useState(() => getOfflineStatus().savedAt);
 
   const [monedaId, setMonedaId] = useState('');
   const [type, setType] = useState('venta_divisa');
@@ -53,14 +55,16 @@ export default function Operations({ session, onBack }) {
     setLoading(true);
     setLoadError('');
     try {
+      const scope = session?.userId ? { userId: session.userId, orgId: session.orgId || '' } : undefined;
       const [loadedMonedas, loadedRates, loadedBalances] = await Promise.all([
-        fetchMonedas(),
-        fetchActiveRates(),
-        fetchBalances(),
+        fetchMonedas(scope),
+        fetchActiveRates(scope),
+        fetchBalances(scope),
       ]);
       setMonedas(loadedMonedas);
       setRates(loadedRates);
       setBalances(loadedBalances);
+      setSavedAt(getOfflineStatus().savedAt);
       const operables = loadedMonedas.filter((m) => !m.es_base);
       setMonedaId((current) => current || operables[0]?.id || '');
     } catch (loadErr) {
@@ -78,6 +82,20 @@ export default function Operations({ session, onBack }) {
   useEffect(() => {
     setPendingCount(countPendingItems(loadSyncQueue()));
   }, [online, success]);
+
+  useEffect(() => {
+    function handleStatus() {
+      setSavedAt(getOfflineStatus().savedAt);
+      if (navigator.onLine) reload();
+    }
+    window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+    window.addEventListener('online', handleStatus);
+    return () => {
+      window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+      window.removeEventListener('online', handleStatus);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const rateByMoneda = new Map(rates.map((r) => [r.moneda_id, r]));
   const selectedRate = rateByMoneda.get(monedaId) || null;
@@ -192,14 +210,19 @@ export default function Operations({ session, onBack }) {
 
       {!online && (
         <p className="connection-note" role="status">
-          Sin conexión ahora mismo: lo que registres quedará pendiente en este
-          dispositivo y se enviará solo cuando vuelva internet. Nada se pierde.
+          Sin conexión. Mostrando los datos de la última vez que hubo conexión
+          {formatSavedAt(savedAt) ? ` (${formatSavedAt(savedAt)})` : ''}. Lo que hagas
+          se guardará en este equipo y se enviará al volver la conexión.
         </p>
       )}
-      {online && pendingCount > 0 && (
+      {pendingCount > 0 && (
         <p className="hint" role="status">
-          Tienes {pendingCount} operación(es) pendiente(s) de sincronizar. Ve a
-          Sincronización para enviarlas.
+          Tienes {pendingCount} cambio(s) pendiente(s) de enviar. Se enviarán solos al volver la conexión.
+        </p>
+      )}
+      {online && savedAt && (
+        <p className="hint" role="status">
+          Datos guardados en este equipo. Última actualización: {formatSavedAt(savedAt)}.
         </p>
       )}
 

@@ -4,6 +4,7 @@ import {
   fetchBalances,
   fetchWorkerOrders,
 } from './realData.js';
+import { getOfflineStatus, OFFLINE_STATUS_EVENT } from './offlineCache.js';
 
 const moneyFormatter = new Intl.NumberFormat('es-ES', {
   minimumFractionDigits: 2,
@@ -58,14 +59,15 @@ export default function RealSummary({ session }) {
 
     async function load() {
       try {
+        const scope = session?.userId ? { userId: session.userId, orgId: session.orgId || '' } : undefined;
         const [balances, rates] = await Promise.all([
-          fetchBalances(),
-          fetchActiveRates(),
+          fetchBalances(scope),
+          fetchActiveRates(scope),
         ]);
 
         let orders = [];
         if (session.role === 'trabajador') {
-          orders = await fetchWorkerOrders(session.userId);
+          orders = await fetchWorkerOrders(session.userId, scope);
         }
 
         if (!active) return;
@@ -83,11 +85,18 @@ export default function RealSummary({ session }) {
     }
 
     load();
+    function handleStatus() {
+      if (navigator.onLine) load();
+    }
+    window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+    window.addEventListener('online', handleStatus);
 
     return () => {
       active = false;
+      window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+      window.removeEventListener('online', handleStatus);
     };
-  }, [session.userId, session.role]);
+  }, [session.userId, session.role, session.orgId]);
 
   if (state.loading) {
     return <p className="hint real-loading">Cargando datos reales…</p>;

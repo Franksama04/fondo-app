@@ -10,6 +10,7 @@ import {
 } from './realArqueos.js';
 import { countPendingItems, loadSyncQueue } from './syncQueue.js';
 import { isOnline, useOnlineStatus } from './useOnline.js';
+import { getOfflineStatus, OFFLINE_STATUS_EVENT, formatSavedAt } from './offlineCache.js';
 
 const numberFormatter = new Intl.NumberFormat('es-ES', {
   useGrouping: false,
@@ -213,20 +214,24 @@ export default function Arqueos({ session, onBack }) {
   const [success, setSuccess] = useState('');
   const [working, setWorking] = useState(false);
 
+  const [savedAt, setSavedAt] = useState(() => getOfflineStatus().savedAt);
+
   async function reload() {
     setLoading(true);
     setLoadError('');
     try {
+      const scope = session?.userId ? { userId: session.userId, orgId: session.orgId || '' } : undefined;
       const [loadedMonedas, loadedBalances, loadedArqueos, loadedPeriod] = await Promise.all([
-        fetchMonedas(),
-        fetchBalances(),
-        fetchRealArqueos(),
-        fetchRealPeriodData(session),
+        fetchMonedas(scope),
+        fetchBalances(scope),
+        fetchRealArqueos(scope),
+        fetchRealPeriodData(session, scope),
       ]);
       setMonedas(loadedMonedas);
       setBalances(loadedBalances);
       setCloses(groupArqueosByClose(loadedArqueos));
       setPeriodData(loadedPeriod);
+      setSavedAt(getOfflineStatus().savedAt);
     } catch (loadErr) {
       setLoadError(loadErr.message || 'No se pudieron cargar los arqueos.');
     } finally {
@@ -243,6 +248,20 @@ export default function Arqueos({ session, onBack }) {
     setPendingCount(countPendingItems(loadSyncQueue()));
   }, [online, success]);
 
+  useEffect(() => {
+    function handleStatus() {
+      setSavedAt(getOfflineStatus().savedAt);
+      if (navigator.onLine) reload();
+    }
+    window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+    window.addEventListener('online', handleStatus);
+    return () => {
+      window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+      window.removeEventListener('online', handleStatus);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const myBalances = balances.filter((b) => {
     if (isBoss) return b.tipo === 'central';
     return b.trabajador_id === session?.userId;
@@ -250,8 +269,42 @@ export default function Arqueos({ session, onBack }) {
   const expectedByCode = new Map(myBalances.map((b) => [b.moneda_codigo, b.saldo]));
   const monedaByCode = new Map(monedas.map((m) => [m.codigo, m]));
 
+  // Arqueos pendientes locales (cola) para que se vean sin conexión.
+  const pendingArqueoItems = loadSyncQueue().filter((it) => it.status === 'pendiente' && it.type === 'arqueo');
+  const pendingCloseGroups = (() => {
+    const byTime = new Map();
+    for (const item of pendingArqueoItems) {
+      const row = item.data || {};
+      const key = row.ocurrio_en || item.createdAt;
+      if (!byTime.has(key)) {
+        byTime.set(key, {
+          id: `pendiente-${key}`,
+          createdAt: key,
+          note: row.nota || 'Arqueo pendiente de enviar',
+          hasUsd: false, hasCup: false, hasEur: false,
+          expectedUsdCents: 0, expectedCupCents: 0, expectedEurCents: 0,
+          countedUsdCents: 0, countedCupCents: 0, countedEurCents: 0,
+          differenceUsdCents: 0, differenceCupCents: 0, differenceEurCents: 0,
+          pending: true,
+        });
+      }
+      // sin código de moneda en payload antiguo no podemos ubicar columna; se muestra como pendiente.
+      const g = byTime.get(key);
+      g.pending = true;
+    }
+    return [...byTime.values()];
+  })();
+  const visibleCloses = (() => {
+    const existingTimes = new Set(closes.map((c) => c.createdAt));
+    const merged = [...closes];
+    for (const pg of pendingCloseGroups) {
+      if (!existingTimes.has(pg.createdAt)) merged.unshift(pg);
+    }
+    return merged.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  })();
+
   const periodReports = buildPeriodReports({
-    arqueos: closes.map((c) => ({ id: c.id, createdAt: c.createdAt })),
+    arqueos: visibleCloses.map((c) => ({ id: c.id, createdAt: c.createdAt })),
     operations: periodData.operations,
     orders: periodData.orders,
     workers: periodData.workers,
@@ -300,6 +353,7 @@ export default function Arqueos({ session, onBack }) {
         const payload = buildArqueoPayload({
           trabajadorId: isBoss ? null : session?.userId,
           monedaId: entry.moneda.id,
+          monedaCodigo: entry.code,
           contadoCents: entry.cents,
           nota: note,
         });
@@ -356,13 +410,14 @@ export default function Arqueos({ session, onBack }) {
 
       {!online && (
         <p className="connection-note" role="status">
-          Sin conexión ahora mismo: el arqueo quedará pendiente y se enviará solo cuando vuelva
-          internet. Nada se pierde.
+          Sin conexión. Mostrando los datos de la última vez que hubo conexión
+          {formatSavedAt(savedAt) ? ` (${formatSavedAt(savedAt)})` : ''}. Lo que hagas
+          se guardará en este equipo y se enviará al volver la conexión.
         </p>
       )}
-      {online && pendingCount > 0 && (
+      {pendingCount > 0 && (
         <p className="hint" role="status">
-          Tienes {pendingCount} pendiente(s) de sincronizar. Ve a Sincronización para enviarlos.
+          Tienes {pendingCount} cambio(s) pendiente(s) de enviar. Se enviarán solos al volver la conexión.
         </p>
       )}
 
@@ -493,11 +548,11 @@ export default function Arqueos({ session, onBack }) {
 
           <section className="arqueo-history" aria-labelledby="arqueo-history-title">
             <h2 id="arqueo-history-title">Arqueos registrados</h2>
-            {closes.length === 0 ? (
+            {visibleCloses.length === 0 ? (
               <p className="hint">Aún no hay cierres de caja.</p>
             ) : (
               <ul>
-                {closes.map((arqueo) => (
+                {visibleCloses.map((arqueo) => (
                   <ArqueoHistoryItem key={arqueo.id} arqueo={arqueo} />
                 ))}
               </ul>

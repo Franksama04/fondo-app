@@ -1,6 +1,7 @@
 import { supabase } from './supabase.js';
 import { enqueueSyncItem } from './syncQueue.js';
 import { isOnline } from './useOnline.js';
+import { isNetworkError } from './offlineCache.js';
 
 // Operaciones reales de compra/venta de divisas contra Supabase.
 // - Con conexión: se envían por la RPC registrar_operacion (idempotente por
@@ -33,6 +34,9 @@ export function buildOperationPayload({ tipo, monedaId, montoCents, tasaId, nota
 
 function rpcMessage(error, fallback) {
   const message = String(error?.message || '');
+  if (isNetworkError(error) || message.includes('Failed to fetch') || message.includes('NetworkError')) {
+    return 'No se pudo conectar. Revisa tu conexión a internet e inténtalo de nuevo.';
+  }
   if (message.includes('TASA_INVALIDA') || message.includes('TASA_NO_VIGENTE')) {
     return 'La tasa ya no es vigente. El jefe debe definir la tasa actual primero.';
   }
@@ -85,12 +89,7 @@ export async function submitRealOperation(operation) {
     return { enviado: true, pendiente: false, resultado, payload };
   } catch (error) {
     // Si falla la red en mitad del envío, no se pierde: queda pendiente.
-    const message = String(error?.message || '');
-    if (
-      message.includes('Failed to fetch') ||
-      message.includes('NetworkError') ||
-      message.includes('Sin conexión')
-    ) {
+    if (isNetworkError(error) || String(error?.message || '').includes('Sin conexión')) {
       const item = enqueueSyncItem('operacion', payload);
       if (item) return { enviado: false, pendiente: true, payload };
     }

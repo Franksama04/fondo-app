@@ -44,14 +44,14 @@ async function sendQueueItem(item) {
 async function runSync() {
   const queue = loadSyncQueue();
 
-  if (!hasSupabase) {
+  if (!hasSupabase || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
     return {
       configured: false,
       queue,
       attempted: 0,
       synced: 0,
       failed: 0,
-      message: 'Sin conexión a Supabase: queda pendiente, nada se pierde',
+      message: 'Sin conexión: los cambios siguen pendientes en este equipo. Se enviarán solos cuando vuelva internet.',
     };
   }
 

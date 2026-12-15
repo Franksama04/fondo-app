@@ -1,4 +1,6 @@
 import { supabase } from './supabase.js';
+import { cachedReadData, isNetworkError } from './offlineCache.js';
+import { loadActiveSession } from './session.js';
 
 export function phoneToEmail(phone) {
   return `t${phone}@fondo.local`;
@@ -105,15 +107,27 @@ export async function fetchProfile(userId) {
 // { activado, creada_en, vence_en, dias_restantes, expirado, eliminado }.
 // Si el fondo lleva más de 7 días sin activar, la propia RPC lo borra
 // (organización + usuario Auth) y devuelve expirado/eliminado.
-export async function fetchActivationState() {
-  if (!supabase) throw new Error('Sin conexión a Supabase.');
-
-  const { data, error } = await supabase.rpc('mi_estado_activacion');
-
-  if (error) {
-    throw new Error(rpcError(error, 'No se pudo leer el estado de activación.'));
-  }
-  return data || { activado: false };
+export async function fetchActivationState(scope) {
+  const session = loadActiveSession();
+  const resolvedScope = scope || (session?.userId ? { userId: session.userId, orgId: session.orgId || '' } : { userId: 'anon', orgId: 'none' });
+  return cachedReadData({
+    scope: resolvedScope,
+    resource: 'activationState',
+    timeoutMs: 12000,
+    fetcher: async () => {
+      if (!supabase) {
+        const err = new Error('Sin conexión a Supabase.');
+        err.isOfflineCache = true;
+        throw err;
+      }
+      const { data, error } = await supabase.rpc('mi_estado_activacion');
+      if (error) {
+        if (isNetworkError(error)) throw error;
+        throw new Error(rpcError(error, 'No se pudo leer el estado de activación.'));
+      }
+      return data || { activado: false };
+    },
+  });
 }
 
 export async function isPlatformAdmin() {
@@ -128,15 +142,27 @@ export async function isPlatformAdmin() {
 }
 
 // Solo el administrador del sistema puede ver los códigos de activación pendientes.
-export async function listActivationCodes() {
-  if (!supabase) throw new Error('Sin conexión a Supabase.');
-
-  const { data, error } = await supabase.rpc('listar_codigos_activacion');
-
-  if (error) {
-    throw new Error(rpcError(error, 'No se pudieron leer los códigos de activación.'));
-  }
-  return Array.isArray(data) ? data : [];
+export async function listActivationCodes(scope) {
+  const session = loadActiveSession();
+  const resolvedScope = scope || (session?.userId ? { userId: session.userId, orgId: session.orgId || '' } : { userId: 'anon', orgId: 'none' });
+  return cachedReadData({
+    scope: resolvedScope,
+    resource: 'activationCodes',
+    timeoutMs: 12000,
+    fetcher: async () => {
+      if (!supabase) {
+        const err = new Error('Sin conexión a Supabase.');
+        err.isOfflineCache = true;
+        throw err;
+      }
+      const { data, error } = await supabase.rpc('listar_codigos_activacion');
+      if (error) {
+        if (isNetworkError(error)) throw error;
+        throw new Error(rpcError(error, 'No se pudieron leer los códigos de activación.'));
+      }
+      return Array.isArray(data) ? data : [];
+    },
+  });
 }
 
 export async function redeemActivationCode(code) {

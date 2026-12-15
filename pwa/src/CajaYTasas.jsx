@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { fetchActiveRates, fetchBalances, fetchMonedas } from './realData.js';
 import { definirTasa, parseMoneyToCents, registrarAporte, registrarRetiro } from './caja.js';
+import { getOfflineStatus, OFFLINE_STATUS_EVENT, formatSavedAt, isNetworkError } from './offlineCache.js';
+import { useOnlineStatus } from './useOnline.js';
 
 const moneyFormatter = new Intl.NumberFormat('es-ES', {
   minimumFractionDigits: 2,
@@ -17,11 +19,13 @@ function formatCents(cents) {
 // contra Supabase. Los saldos no se escriben a mano: cada aporte/retiro es
 // un movimiento en el libro, y cada cambio de tasa cierra la anterior.
 export default function CajaYTasas({ onBack }) {
+  const online = useOnlineStatus();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [monedas, setMonedas] = useState([]);
   const [balances, setBalances] = useState([]);
   const [rates, setRates] = useState([]);
+  const [savedAt, setSavedAt] = useState(() => getOfflineStatus().savedAt);
 
   const [moveMoneda, setMoveMoneda] = useState('');
   const [moveTipo, setMoveTipo] = useState('aporte');
@@ -50,6 +54,7 @@ export default function CajaYTasas({ onBack }) {
       setMonedas(loadedMonedas);
       setBalances(loadedBalances);
       setRates(loadedRates);
+      setSavedAt(getOfflineStatus().savedAt);
       if (loadedMonedas.length > 0) {
         setMoveMoneda((current) => current || loadedMonedas[0].id);
         const noBase = loadedMonedas.filter((m) => !m.es_base);
@@ -67,8 +72,26 @@ export default function CajaYTasas({ onBack }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    function handleStatus() {
+      setSavedAt(getOfflineStatus().savedAt);
+      if (navigator.onLine) reload();
+    }
+    window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+    window.addEventListener('online', handleStatus);
+    return () => {
+      window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
+      window.removeEventListener('online', handleStatus);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function handleMove(event) {
     event.preventDefault();
+    if (!navigator.onLine) {
+      setMoveError('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
+      return;
+    }
     const cents = parseMoneyToCents(moveMonto);
     if (!moveMoneda) {
       setMoveError('Elige una moneda.');
@@ -93,7 +116,7 @@ export default function CajaYTasas({ onBack }) {
       setMoveNota('');
       await reload();
     } catch (error) {
-      setMoveError(error.message || 'No se pudo mover el dinero.');
+      setMoveError(isNetworkError(error) ? 'Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.' : (error.message || 'No se pudo mover el dinero.'));
     } finally {
       setMoveWorking(false);
     }
@@ -101,6 +124,10 @@ export default function CajaYTasas({ onBack }) {
 
   async function handleRate(event) {
     event.preventDefault();
+    if (!navigator.onLine) {
+      setRateError('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
+      return;
+    }
     if (!rateMoneda) {
       setRateError('Elige una moneda (USD o EUR).');
       return;
@@ -115,7 +142,7 @@ export default function CajaYTasas({ onBack }) {
       setRateVenta('');
       await reload();
     } catch (error) {
-      setRateError(error.message || 'No se pudo cambiar la tasa.');
+      setRateError(isNetworkError(error) ? 'Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.' : (error.message || 'No se pudo cambiar la tasa.'));
     } finally {
       setRateWorking(false);
     }

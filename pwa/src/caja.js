@@ -1,4 +1,5 @@
 import { supabase } from './supabase.js';
+import { isNetworkError } from './offlineCache.js';
 
 // Caja y tasas reales (Supabase, solo jefe). Los saldos NUNCA se editan
 // directo: se mueven con movimientos (aporte/retiro), que es lo que hace
@@ -47,7 +48,7 @@ function rpcMessage(error, fallback) {
 }
 
 export async function registrarAporte({ monedaId, montoCents, nota }) {
-  if (!supabase) throw new Error('Sin conexión a Supabase.');
+  if (!supabase) throw new Error('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
   const { error } = await supabase.rpc('registrar_aporte', {
     p_id: newUuid(),
     p_moneda_id: monedaId,
@@ -58,7 +59,7 @@ export async function registrarAporte({ monedaId, montoCents, nota }) {
 }
 
 export async function registrarRetiro({ monedaId, montoCents, nota }) {
-  if (!supabase) throw new Error('Sin conexión a Supabase.');
+  if (!supabase) throw new Error('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
   const { error } = await supabase.rpc('registrar_retiro', {
     p_id: newUuid(),
     p_moneda_id: monedaId,
