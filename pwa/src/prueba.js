@@ -16,7 +16,7 @@
 // - La entrega necesita resumen; "No se pudo" necesita motivo; cancelar
 //   necesita motivo y no mueve dinero.
 // - Si no hay fondo al entregar, se pide fondo al jefe y el jefe lo
-//   aprueba o lo rechaza. Frank hace los dos papeles en la prueba.
+//   aprueba o lo rechaza. En la prueba se hacen los dos papeles.
 
 const PRUEBA_KEY = 'fondo.prueba.v1';
 
