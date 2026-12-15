@@ -9,8 +9,9 @@ import Prueba from './Prueba.jsx';
 import RealSummary from './RealSummary.jsx';
 import CajaYTasas from './CajaYTasas.jsx';
 import ActivationGate from './ActivationGate.jsx';
+import SuperAdminPanel from './SuperAdminPanel.jsx';
 import { clearSession, createRealSession, loadActiveSession } from './session.js';
-import { fetchActivationState, signOutReal } from './auth.js';
+import { fetchActivationState, isPlatformAdmin, signOutReal } from './auth.js';
 import { supabase } from './supabase.js';
 import { syncPendingItems } from './sync.js';
 import { countPendingItems, loadSyncQueue } from './syncQueue.js';
@@ -28,9 +29,27 @@ function Welcome({
   onOpenArqueos,
   onOpenCaja,
   onOpenPrueba,
+  onOpenSuperAdmin,
 }) {
   const isReal = session.kind === 'real';
   const isBoss = session.role === 'jefe';
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+
+  // El acceso al panel solo existe si isPlatformAdmin() es verdadero.
+  useEffect(() => {
+    if (!isReal || !isBoss) return undefined;
+    let active = true;
+    isPlatformAdmin()
+      .then((value) => {
+        if (active) setIsSuperAdmin(value === true);
+      })
+      .catch(() => {
+        if (active) setIsSuperAdmin(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isReal, isBoss]);
 
   return (
     <section className="card welcome" aria-labelledby="welcome-title">
@@ -92,6 +111,11 @@ function Welcome({
         <button className="btn btn-secondary" type="button" onClick={onOpenSync}>
           Sincronización
         </button>
+        {isReal && isBoss && isSuperAdmin && (
+          <button className="btn btn-primary" type="button" onClick={onOpenSuperAdmin}>
+            Panel de super admin: códigos pendientes
+          </button>
+        )}
         <button className="btn btn-secondary" type="button" onClick={onOpenPrueba}>
           Modo de prueba
         </button>
@@ -214,6 +238,8 @@ export default function App() {
         <Sync onBack={() => setView('welcome')} />
       ) : view === 'arqueos' ? (
         <Arqueos session={session} onBack={() => setView('welcome')} />
+      ) : view === 'superadmin' ? (
+        <SuperAdminPanel onBack={() => setView('welcome')} />
       ) : (
         <Welcome
           session={session}
@@ -227,6 +253,7 @@ export default function App() {
           onOpenArqueos={() => setView('arqueos')}
           onOpenCaja={() => setView('caja')}
           onOpenPrueba={() => setView('prueba')}
+          onOpenSuperAdmin={() => setView('superadmin')}
         />
       )}
     </main>
