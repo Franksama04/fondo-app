@@ -34,7 +34,7 @@ export async function fetchRealArqueos() {
   const { data, error } = await supabase
     .from('arqueos')
     .select(
-      'id, trabajador_id, moneda_id, monto_contado, monto_sistema, diferencia, nota, ocurrio_en, creada_en, monedas(codigo)',
+      'id, trabajador_id, moneda_id, monto_contado, monto_sistema, diferencia, nota, ocurrio_en, creada_en:creado_en, monedas(codigo)',
     )
     .order('ocurrio_en', { ascending: false })
     .limit(100);
