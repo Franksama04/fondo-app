@@ -4,7 +4,6 @@ import Operations from './Operations.jsx';
 import Orders from './Orders.jsx';
 import Workers from './Workers.jsx';
 import Sync from './Sync.jsx';
-import Arqueos from './Arqueos.jsx';
 import Prueba from './Prueba.jsx';
 import RealSummary from './RealSummary.jsx';
 import CajaYTasas from './CajaYTasas.jsx';
@@ -20,7 +19,19 @@ import { useOnlineStatus } from './useOnline.js';
 import { clearCacheForScope, reportOfflineStatus, isNetworkError } from './offlineCache.js';
 import { fetchBalances, fetchMonedas, fetchActiveRates } from './realData.js';
 import { fetchRealOrders, fetchSolicitudes, fetchRealWorkers } from './realOrders.js';
-import { fetchRealArqueos, fetchRealPeriodData } from './realArqueos.js';
+
+function QuickAction({ title, detail, onClick, primary }) {
+  return (
+    <button
+      className={primary ? 'quick-action quick-action-primary' : 'quick-action'}
+      type="button"
+      onClick={onClick}
+    >
+      <span className="quick-action-title">{title}</span>
+      <span className="quick-action-detail">{detail}</span>
+    </button>
+  );
+}
 
 function Welcome({
   session,
@@ -31,7 +42,6 @@ function Welcome({
   onOpenOrders,
   onOpenWorkers,
   onOpenSync,
-  onOpenArqueos,
   onOpenCaja,
   onOpenPrueba,
   onOpenSuperAdmin,
@@ -57,27 +67,39 @@ function Welcome({
   }, [isReal, isBoss]);
 
   return (
-    <section className="card welcome" aria-labelledby="welcome-title">
-      <p className="brand">FONDO</p>
-      <h1 id="welcome-title">
-        {isReal ? `Hola, ${session.nombre}` : 'Hola, bienvenido'}
-      </h1>
-
-      {isReal ? (
-        isBoss ? (
-          <p className="welcome-phone">
-            Correo: <strong>{session.email}</strong>
-          </p>
+    <section className="card welcome dashboard" aria-labelledby="welcome-title">
+      <header className="dashboard-head">
+        <div className="dashboard-brand-row">
+          <p className="brand">FONDO</p>
+          <span className="role-chip">{isBoss ? 'Jefe' : 'Trabajador'}</span>
+          <span className={online ? 'net-chip net-chip-on' : 'net-chip net-chip-off'}>
+            {online ? 'Con conexión' : 'Sin conexión'}
+          </span>
+        </div>
+        <h1 id="welcome-title">
+          {isReal ? `Hola, ${session.nombre}` : 'Hola, bienvenido'}
+        </h1>
+        <p className="dashboard-sub">
+          {isBoss
+            ? 'Tu equipo y su dinero, anotado y al día: asigna, manda órdenes y recoge al cerrar.'
+            : 'Tu caja y tus órdenes, claras y al día.'}
+        </p>
+        {isReal ? (
+          isBoss ? (
+            <p className="welcome-phone">
+              Correo: <strong>{session.email}</strong>
+            </p>
+          ) : (
+            <p className="welcome-phone">
+              Teléfono: <strong>{session.phone}</strong>
+            </p>
+          )
         ) : (
           <p className="welcome-phone">
             Teléfono: <strong>{session.phone}</strong>
           </p>
-        )
-      ) : (
-        <p className="welcome-phone">
-          Teléfono: <strong>{session.phone}</strong>
-        </p>
-      )}
+        )}
+      </header>
 
       {!online && (
         <p className="connection-note" role="status">
@@ -91,31 +113,71 @@ function Welcome({
         </p>
       )}
 
+      <nav className="quick-actions" aria-label="Acciones rápidas">
+        {isBoss ? (
+          <>
+            <QuickAction
+              primary
+              title="Nueva orden"
+              detail="Nombre y monto; lo demás es opcional"
+              onClick={onOpenOrders}
+            />
+            <QuickAction
+              title="Asignar dinero"
+              detail="Poner dinero en la caja de un trabajador"
+              onClick={() => onOpenCaja('asignar')}
+            />
+            <QuickAction
+              title="Desasignar"
+              detail="Recoger dinero: el cierre con el trabajador"
+              onClick={() => onOpenCaja('desasignar')}
+            />
+            <QuickAction
+              title="Trabajadores"
+              detail="Invitar y ver tu equipo"
+              onClick={onOpenWorkers}
+            />
+            <QuickAction
+              title="Tasas"
+              detail="Compra y venta que usa tu equipo"
+              onClick={() => onOpenCaja('tasas')}
+            />
+            <QuickAction
+              title="Órdenes"
+              detail="Pendientes y completadas"
+              onClick={onOpenOrders}
+            />
+          </>
+        ) : (
+          <>
+            <QuickAction
+              primary
+              title="Mis órdenes"
+              detail="Confirmar entregas o marcar «No se pudo»"
+              onClick={onOpenOrders}
+            />
+            <QuickAction
+              title="Operaciones"
+              detail="Comprar y vender con la tasa vigente"
+              onClick={onOpenOperations}
+            />
+            <QuickAction
+              title="Sincronización"
+              detail={pendingCount > 0 ? `${pendingCount} pendiente(s) de enviar` : 'Todo enviado'}
+              onClick={onOpenSync}
+            />
+          </>
+        )}
+      </nav>
+
       {isReal && <RealSummary session={session} />}
 
       <div className="welcome-actions">
-        <button className="btn" type="button" onClick={onOpenOperations}>
-          Operaciones
-        </button>
-        <button className="btn btn-secondary" type="button" onClick={onOpenOrders}>
-          Órdenes
-        </button>
         {isBoss && (
-          <>
-            <button className="btn btn-secondary" type="button" onClick={onOpenCaja}>
-              Caja y tasas
-            </button>
-            <button className="btn btn-secondary" type="button" onClick={onOpenWorkers}>
-              Trabajadores
-            </button>
-          </>
+          <button className="btn btn-secondary" type="button" onClick={onOpenSync}>
+            Sincronización{pendingCount > 0 ? ` (${pendingCount} pendiente(s))` : ''}
+          </button>
         )}
-        <button className="btn btn-secondary" type="button" onClick={onOpenArqueos}>
-          Arqueos
-        </button>
-        <button className="btn btn-secondary" type="button" onClick={onOpenSync}>
-          Sincronización
-        </button>
         {isReal && isBoss && isSuperAdmin && (
           <button className="btn" type="button" onClick={onOpenSuperAdmin}>
             Panel de super admin: códigos pendientes
@@ -138,6 +200,7 @@ function Welcome({
 export default function App() {
   const [session, setSession] = useState(() => loadActiveSession());
   const [view, setView] = useState('welcome');
+  const [cajaFocus, setCajaFocus] = useState('');
   const [pendingCount, setPendingCount] = useState(() => countPendingItems(loadSyncQueue()));
   const online = useOnlineStatus();
 
@@ -157,8 +220,6 @@ export default function App() {
       () => fetchBalances(scope),
       () => fetchRealOrders(session, scope),
       () => fetchSolicitudes(session, scope),
-      () => fetchRealArqueos(scope),
-      () => fetchRealPeriodData(session, scope),
     ];
     if (session.role === 'jefe') {
       tasks.push(() => fetchRealWorkers(session, scope));
@@ -291,15 +352,13 @@ export default function App() {
       ) : view === 'operations' ? (
         <Operations session={session} onBack={() => setView('welcome')} />
       ) : view === 'caja' ? (
-        <CajaYTasas onBack={() => setView('welcome')} />
+        <CajaYTasas focus={cajaFocus} onBack={() => setView('welcome')} />
       ) : view === 'orders' ? (
         <Orders session={session} onBack={() => setView('welcome')} />
       ) : view === 'prueba' ? (
         <Prueba onBack={() => setView('welcome')} />
       ) : view === 'sync' ? (
         <Sync onBack={() => setView('welcome')} />
-      ) : view === 'arqueos' ? (
-        <Arqueos session={session} onBack={() => setView('welcome')} />
       ) : view === 'superadmin' ? (
         <SuperAdminPanel onBack={() => setView('welcome')} />
       ) : (
@@ -312,8 +371,7 @@ export default function App() {
           onOpenOrders={() => setView('orders')}
           onOpenWorkers={() => setView('workers')}
           onOpenSync={() => setView('sync')}
-          onOpenArqueos={() => setView('arqueos')}
-          onOpenCaja={() => setView('caja')}
+          onOpenCaja={(focus) => { setCajaFocus(focus || ''); setView('caja'); }}
           onOpenPrueba={() => setView('prueba')}
           onOpenSuperAdmin={() => setView('superadmin')}
         />

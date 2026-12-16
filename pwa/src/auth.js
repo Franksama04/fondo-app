@@ -179,7 +179,7 @@ export async function redeemActivationCode(code) {
 }
 
 // Registro de un jefe nuevo: crea su cuenta Auth y, en la misma llamada,
-// su organización/fondo con monedas CUP/USD/EUR y cajas centrales en 0.
+// su organización/fondo con monedas CUP/USD/EUR.
 // El código de activación se genera en el servidor y NO se devuelve aquí:
 // solo el administrador del sistema lo ve. El jefe queda en modo lectura hasta activarlo.
 export async function signUpBoss({ name, email, password }) {

@@ -41,7 +41,7 @@ export default function Activate({ onBack, onLogin }) {
     }
 
     if (!hasSupabase) {
-      setError('Sin conexión a Supabase: no se puede activar la invitación ahora.');
+      setError('Sin conexión: no se puede activar la invitación ahora. Revisa tu conexión.');
       return;
     }
 

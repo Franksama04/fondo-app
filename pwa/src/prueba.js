@@ -43,15 +43,13 @@ export class PruebaError extends Error {
 
 function seedDoc() {
   return {
-    version: 1,
+    version: 2,
     rate: PRUEBA_RATE_CUP_PER_USD,
-    central: { usdCents: 100000, cupCents: 9800000 },
     worker: { id: 'prueba-trabajador-1', nombre: 'Miguel (prueba)', telefono: '50000000' },
     workerFund: { usdCents: 50000, cupCents: 4900000 },
     orders: [],
     operations: [],
     solicitudes: [],
-    arqueos: [],
     orderSeq: 0,
   };
 }
@@ -60,15 +58,14 @@ function isDoc(value) {
   return (
     value &&
     typeof value === 'object' &&
-    value.version === 1 &&
+    value.version === 2 &&
     value.worker &&
     typeof value.worker === 'object' &&
     value.workerFund &&
     typeof value.workerFund === 'object' &&
     Array.isArray(value.orders) &&
     Array.isArray(value.operations) &&
-    Array.isArray(value.solicitudes) &&
-    Array.isArray(value.arqueos)
+    Array.isArray(value.solicitudes)
   );
 }
 
@@ -119,8 +116,7 @@ export function createTestOrder({ beneficiario, telefono, direccion, moneda, mon
   const doc = loadPrueba();
 
   if (!String(beneficiario || '').trim()) throw new PruebaError('Ingresa el nombre del beneficiario.');
-  if (!String(telefono || '').trim()) throw new PruebaError('Ingresa el teléfono del beneficiario.');
-  if (!String(direccion || '').trim()) throw new PruebaError('Ingresa la dirección de entrega.');
+  // Solo el nombre es obligatorio; teléfono y dirección son opcionales.
   if (!FIELD[moneda]) throw new PruebaError('Selecciona la moneda (USD o CUP).');
   if (!Number.isSafeInteger(montoCents) || montoCents <= 0) {
     throw new PruebaError('El monto debe ser mayor que 0.');
@@ -133,8 +129,8 @@ export function createTestOrder({ beneficiario, telefono, direccion, moneda, mon
     trabajadorId: doc.worker.id,
     trabajadorNombre: doc.worker.nombre,
     beneficiario: String(beneficiario).trim(),
-    telefono: String(telefono).trim(),
-    direccion: String(direccion).trim(),
+    telefono: String(telefono || '').trim(),
+    direccion: String(direccion || '').trim(),
     moneda,
     montoCents,
     nota: String(nota || '').trim(),
@@ -301,32 +297,6 @@ export function submitTestOperation({ tipo, montoCents }) {
   return { doc, cupCents };
 }
 
-export function closeTestCaja({ countedUsdCents, countedCupCents, nota }) {
-  const doc = loadPrueba();
-
-  if (!Number.isSafeInteger(countedUsdCents) || countedUsdCents < 0) {
-    throw new PruebaError('El efectivo contado en USD debe ser un monto válido.');
-  }
-  if (!Number.isSafeInteger(countedCupCents) || countedCupCents < 0) {
-    throw new PruebaError('El efectivo contado en CUP debe ser un monto válido.');
-  }
-
-  const arqueo = {
-    id: createId('prb-arq'),
-    createdAt: nowIso(),
-    expectedUsdCents: doc.workerFund.usdCents,
-    expectedCupCents: doc.workerFund.cupCents,
-    countedUsdCents,
-    countedCupCents,
-    differenceUsdCents: countedUsdCents - doc.workerFund.usdCents,
-    differenceCupCents: countedCupCents - doc.workerFund.cupCents,
-    note: String(nota || '').trim(),
-  };
-  doc.arqueos.push(arqueo);
-  savePrueba(doc);
-  return { doc, arqueo };
-}
-
 export function buildTestReport(doc) {
   const stats = {
     operationsCount: doc.operations.length,
@@ -339,7 +309,6 @@ export function buildTestReport(doc) {
     totalDeliveredCupCents: 0,
     solicitudesPendientes: doc.solicitudes.filter((s) => s.estado === 'pendiente').length,
     solicitudesAprobadas: doc.solicitudes.filter((s) => s.estado === 'aprobada').length,
-    arqueosCount: doc.arqueos.length,
   };
 
   doc.operations.forEach((operation) => {

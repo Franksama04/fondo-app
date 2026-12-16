@@ -36,9 +36,6 @@ import { loadActiveSession } from './session.js';
 // - resolver_solicitud_fondo(p_id, p_solicitud_id, p_aprobar, p_monto,
 //   p_respuesta, p_ocurrio_en, p_device_id)
 //   Solo jefe. Si aprueba, crea la asignación en la misma transacción.
-// - registrar_arqueo(p_id, p_trabajador_id, p_moneda_id, p_monto_contado,
-//   p_nota, p_ocurrio_en, p_device_id)
-//   Conectado en Arqueos.jsx (realArqueos.js): cierre de caja real.
 //
 // Sin conexión, cada envío queda en la cola (syncQueue) con su id y se
 // reenvía solo cuando vuelve internet. Las RPC son idempotentes por id,
@@ -231,8 +228,9 @@ export function buildCreateOrderPayload({
     id,
     trabajador_id: trabajadorId,
     beneficiario_nombre: String(beneficiario || '').trim(),
-    beneficiario_telefono: String(telefono || '').trim(),
-    beneficiario_direccion: String(direccion || '').trim(),
+    // Teléfono y dirección son opcionales: vacío viaja como null.
+    beneficiario_telefono: String(telefono || '').trim() || null,
+    beneficiario_direccion: String(direccion || '').trim() || null,
     moneda_id: monedaId,
     moneda_codigo: monedaCodigo || '',
     monto: montoCents,

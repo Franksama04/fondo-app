@@ -11,7 +11,7 @@ const TYPE_LABELS = {
   orden_cancelar: 'Cancelar orden',
   solicitud_fondo: 'Solicitar fondo',
   resolver_fondo: 'Resolver fondo',
-  arqueo: 'Cerrar caja (arqueo)',
+  arqueo: 'Registro de la versión anterior',
 };
 
 const STATUS_LABELS = {
@@ -75,7 +75,7 @@ function describeItem(item) {
   }
 
   if (item.type === 'arqueo') {
-    return `Arqueo · contado ${formatCents(data.monto_contado ?? 0)} · pendiente de enviar por RPC`;
+    return `Contado ${formatCents(data.monto_contado ?? 0)} · registro de la versión anterior, ya no se envía`;
   }
 
   return 'Registro local';
@@ -130,7 +130,7 @@ export default function Sync({ onBack }) {
           <strong className="sync-count-value">{pendingCount}</strong>
         </div>
         <div className="sync-count">
-          <span className="sync-count-label">Sincronizados</span>
+          <span className="sync-count-label">Enviados</span>
           <strong className="sync-count-value">{syncedCount}</strong>
         </div>
         <div className="sync-count">

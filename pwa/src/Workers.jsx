@@ -97,7 +97,7 @@ export default function Workers({ session, onBack }) {
           <h1 id="workers-title">Trabajadores</h1>
           <p className="hint">
             {isRealBoss
-              ? 'Invitación real en Supabase. El código se muestra una sola vez.'
+              ? 'Invita a un trabajador a tu fondo. El código se muestra una sola vez: compártelo solo con él.'
               : 'Alta local. Los datos se guardan solo en este dispositivo.'}
           </p>
         </div>

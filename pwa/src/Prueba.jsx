@@ -4,7 +4,6 @@ import {
   buildTestReport,
   cancelTestOrder,
   clearPrueba,
-  closeTestCaja,
   confirmTestDelivery,
   createTestOrder,
   failTestOrder,
@@ -18,8 +17,8 @@ import {
 // MODO DE PRUEBA — todo de mentira, nada de dinero real.
 //
 // Aquí se puede probar TODO: crear una orden, confirmarla, marcar
-// "No se pudo", cancelarla, pedir fondo, operar, cerrar caja y ver
-// reportes. Nada de esto toca Supabase ni la caja real: son solo datos
+// "No se pudo", cancelarla, pedir fondo, operar y ver reportes.
+// Nada de esto toca Supabase ni el dinero real: son solo datos
 // locales guardados en fondo.prueba.v1. "Limpiar prueba" borra solo
 // estos datos de mentira y vuelve a sembrar la prueba; los datos reales
 // no se tocan. Salir es solo cerrar la pantalla.
@@ -88,13 +87,6 @@ export default function Prueba({ onBack }) {
   const [actionError, setActionError] = useState('');
   const [actionWorking, setActionWorking] = useState(false);
   const [fundOffer, setFundOffer] = useState(null);
-
-  const [countedUsd, setCountedUsd] = useState('');
-  const [countedCup, setCountedCup] = useState('');
-  const [arqueoNote, setArqueoNote] = useState('');
-  const [arqueoError, setArqueoError] = useState('');
-  const [arqueoSuccess, setArqueoSuccess] = useState('');
-  const [arqueoWorking, setArqueoWorking] = useState(false);
 
   const report = buildTestReport(doc);
   const pendingSolicitudes = doc.solicitudes.filter((s) => s.estado === 'pendiente');
@@ -260,38 +252,6 @@ export default function Prueba({ onBack }) {
     }
   }
 
-  function handleCloseCaja(event) {
-    event.preventDefault();
-    const usd = parseMoneyToCents(countedUsd || '0');
-    const cup = parseMoneyToCents(countedCup || '0');
-    if (usd === null || cup === null) {
-      setArqueoError('Los montos contados deben ser montos válidos (máximo dos decimales).');
-      return;
-    }
-
-    setArqueoError('');
-    setArqueoSuccess('');
-    setArqueoWorking(true);
-    try {
-      const { doc: nextDoc, arqueo } = closeTestCaja({
-        countedUsdCents: usd,
-        countedCupCents: cup,
-        nota: arqueoNote,
-      });
-      setDoc(nextDoc);
-      setCountedUsd('');
-      setCountedCup('');
-      setArqueoNote('');
-      setArqueoSuccess(
-        `Prueba: cierre guardado. Diferencia USD ${formatCents(arqueo.differenceUsdCents, '')}, CUP ${formatCents(arqueo.differenceCupCents, '')}.`,
-      );
-    } catch (arqueoErrorValue) {
-      setArqueoError(arqueoErrorValue.message || 'No se pudo cerrar la caja de prueba.');
-    } finally {
-      setArqueoWorking(false);
-    }
-  }
-
   function handleClear() {
     setDoc(resetPrueba());
     setFeedback(null);
@@ -299,8 +259,6 @@ export default function Prueba({ onBack }) {
     setOpSuccess('');
     setOrderError('');
     setOrderSuccess('');
-    setArqueoError('');
-    setArqueoSuccess('');
     setAction(null);
     setFundOffer(null);
     showFeedback('success', 'Prueba limpia: todo volvió a los datos de mentira iniciales. Los datos reales no se tocaron.');
@@ -358,10 +316,6 @@ export default function Prueba({ onBack }) {
         <div className="balance">
           <span className="balance-label">Caja del trabajador (prueba) CUP</span>
           <strong className="balance-value">{formatCents(doc.workerFund.cupCents, 'CUP')}</strong>
-        </div>
-        <div className="balance">
-          <span className="balance-label">Caja central (prueba) USD</span>
-          <strong className="balance-value">{formatCents(doc.central.usdCents, 'USD')}</strong>
         </div>
         <div className="balance">
           <span className="balance-label">Tasa de prueba</span>
@@ -447,7 +401,7 @@ export default function Prueba({ onBack }) {
           </div>
 
           <div className="field">
-            <label htmlFor="prueba-phone">Teléfono del beneficiario</label>
+            <label htmlFor="prueba-phone">Teléfono del beneficiario (opcional)</label>
             <input
               id="prueba-phone"
               name="prueba-phone"
@@ -465,7 +419,7 @@ export default function Prueba({ onBack }) {
           </div>
 
           <div className="field">
-            <label htmlFor="prueba-address">Dirección</label>
+            <label htmlFor="prueba-address">Dirección (opcional)</label>
             <input
               id="prueba-address"
               name="prueba-address"
@@ -605,14 +559,18 @@ export default function Prueba({ onBack }) {
                       <dt>Código</dt>
                       <dd>{order.codigo}</dd>
                     </div>
-                    <div>
-                      <dt>Teléfono</dt>
-                      <dd>{order.telefono}</dd>
-                    </div>
-                    <div>
-                      <dt>Dirección</dt>
-                      <dd>{order.direccion}</dd>
-                    </div>
+                    {order.telefono && (
+                      <div>
+                        <dt>Teléfono</dt>
+                        <dd>{order.telefono}</dd>
+                      </div>
+                    )}
+                    {order.direccion && (
+                      <div>
+                        <dt>Dirección</dt>
+                        <dd>{order.direccion}</dd>
+                      </div>
+                    )}
                     <div>
                       <dt>Creada</dt>
                       <dd>{formatDate(order.createdAt)}</dd>
@@ -736,123 +694,8 @@ export default function Prueba({ onBack }) {
         )}
       </section>
 
-      <section className="order-list" aria-labelledby="prueba-arqueo-title">
-        <h2 id="prueba-arqueo-title">4. Cerrar caja (prueba)</h2>
-        <p className="hint">
-          Cuenta el efectivo de mentira que deberías tener y compáralo con lo que dice la prueba.
-          El cierre es cuando tú decidas, no es diario.
-        </p>
-        <form className="login-form" onSubmit={handleCloseCaja} noValidate>
-          <div className="field">
-            <label htmlFor="prueba-counted-usd">Efectivo contado en USD</label>
-            <input
-              id="prueba-counted-usd"
-              name="prueba-counted-usd"
-              type="text"
-              inputMode="decimal"
-              autoComplete="off"
-              placeholder="Ej. 400"
-              value={countedUsd}
-              onChange={(event) => {
-                setCountedUsd(event.target.value);
-                setArqueoError('');
-                setArqueoSuccess('');
-              }}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="prueba-counted-cup">Efectivo contado en CUP</label>
-            <input
-              id="prueba-counted-cup"
-              name="prueba-counted-cup"
-              type="text"
-              inputMode="decimal"
-              autoComplete="off"
-              placeholder="Ej. 49000"
-              value={countedCup}
-              onChange={(event) => {
-                setCountedCup(event.target.value);
-                setArqueoError('');
-                setArqueoSuccess('');
-              }}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="prueba-arqueo-note">Nota (opcional)</label>
-            <input
-              id="prueba-arqueo-note"
-              name="prueba-arqueo-note"
-              type="text"
-              autoComplete="off"
-              placeholder="Ej. Cierre semanal de Bambúa"
-              value={arqueoNote}
-              onChange={(event) => setArqueoNote(event.target.value)}
-            />
-          </div>
-
-          {arqueoError && (
-            <p className="form-error" role="alert">
-              {arqueoError}
-            </p>
-          )}
-          {arqueoSuccess && (
-            <p className="form-success" role="status">
-              {arqueoSuccess}
-            </p>
-          )}
-
-          <button className="btn" type="submit" disabled={arqueoWorking}>
-            {arqueoWorking ? 'Guardando…' : 'Cerrar caja de prueba'}
-          </button>
-        </form>
-
-        {doc.arqueos.length > 0 && (
-          <ul>
-            {doc.arqueos.map((arqueo) => (
-              <li className="order-card" key={arqueo.id}>
-                <div className="order-card-top">
-                  <div>
-                    <h3 className="order-beneficiary">Cierre de prueba</h3>
-                  </div>
-                  <strong className="order-amount">{formatDate(arqueo.createdAt)}</strong>
-                </div>
-                <dl className="order-details">
-                  <div>
-                    <dt>Esperado USD</dt>
-                    <dd>{formatCents(arqueo.expectedUsdCents, 'USD')}</dd>
-                  </div>
-                  <div>
-                    <dt>Contado USD</dt>
-                    <dd>{formatCents(arqueo.countedUsdCents, 'USD')}</dd>
-                  </div>
-                  <div>
-                    <dt>Diferencia USD</dt>
-                    <dd>{formatCents(arqueo.differenceUsdCents, 'USD')}</dd>
-                  </div>
-                  <div>
-                    <dt>Esperado CUP</dt>
-                    <dd>{formatCents(arqueo.expectedCupCents, 'CUP')}</dd>
-                  </div>
-                  <div>
-                    <dt>Contado CUP</dt>
-                    <dd>{formatCents(arqueo.countedCupCents, 'CUP')}</dd>
-                  </div>
-                  <div>
-                    <dt>Diferencia CUP</dt>
-                    <dd>{formatCents(arqueo.differenceCupCents, 'CUP')}</dd>
-                  </div>
-                </dl>
-                {arqueo.note && <p className="order-note">Nota: {arqueo.note}</p>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
       <section className="order-list" aria-labelledby="prueba-report-title">
-        <h2 id="prueba-report-title">5. Reporte (prueba)</h2>
+        <h2 id="prueba-report-title">4. Reporte (prueba)</h2>
         <dl className="order-details">
           <div>
             <dt>Operaciones de prueba</dt>
@@ -893,10 +736,6 @@ export default function Prueba({ onBack }) {
           <div>
             <dt>Solicitudes aprobadas</dt>
             <dd>{report.solicitudesAprobadas}</dd>
-          </div>
-          <div>
-            <dt>Cierres de caja de prueba</dt>
-            <dd>{report.arqueosCount}</dd>
           </div>
         </dl>
         {doc.operations.length > 0 && (

@@ -1,9 +1,11 @@
 import { supabase } from './supabase.js';
 import { isNetworkError } from './offlineCache.js';
 
-// Caja y tasas reales (Supabase, solo jefe). Los saldos NUNCA se editan
-// directo: se mueven con movimientos (aporte/retiro), que es lo que hace
-// registrar_aporte / registrar_retiro. Las tasas se cambian con
+// Asignaciones y tasas reales (Supabase, solo jefe). No hay caja central:
+// el jefe asigna dinero directo a la caja de cada trabajador
+// (asignar_fondo) y lo recoge desasignando (desasignar_fondo), que es el
+// cierre manual. Los saldos NUNCA se editan directo: cada asignación o
+// desasignación es un movimiento en el libro. Las tasas se cambian con
 // definir_tasa, que cierra la tasa anterior y crea una fila nueva.
 // Montos en centavos (minor units): 100 = 1.00 en la moneda.
 
@@ -26,8 +28,8 @@ export function parseMoneyToCents(input) {
 
 function rpcMessage(error, fallback) {
   const message = String(error?.message || '');
-  if (message.includes('SALDO_CENTRAL_INSUFICIENTE')) {
-    return 'No hay suficiente dinero en la caja central para ese retiro.';
+  if (message.includes('SALDO_TRABAJADOR_INSUFICIENTE')) {
+    return 'El trabajador no tiene suficiente dinero en esa moneda para desasignar ese monto.';
   }
   if (message.includes('MONTO_INVALIDO')) return 'El monto debe ser mayor que 0.';
   if (message.includes('MONEDA_NO_EXISTE')) return 'Esa moneda no existe en tu fondo.';
@@ -45,28 +47,6 @@ function rpcMessage(error, fallback) {
     return 'Tu cuenta está en modo lectura: activa tu fondo con el código de activación para poder usarla.';
   }
   return message ? `${fallback} (${message})` : fallback;
-}
-
-export async function registrarAporte({ monedaId, montoCents, nota }) {
-  if (!supabase) throw new Error('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
-  const { error } = await supabase.rpc('registrar_aporte', {
-    p_id: newUuid(),
-    p_moneda_id: monedaId,
-    p_monto: montoCents,
-    p_nota: nota || null,
-  });
-  if (error) throw new Error(rpcMessage(error, 'No se pudo registrar el aporte.'));
-}
-
-export async function registrarRetiro({ monedaId, montoCents, nota }) {
-  if (!supabase) throw new Error('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
-  const { error } = await supabase.rpc('registrar_retiro', {
-    p_id: newUuid(),
-    p_moneda_id: monedaId,
-    p_monto: montoCents,
-    p_nota: nota || null,
-  });
-  if (error) throw new Error(rpcMessage(error, 'No se pudo registrar el retiro.'));
 }
 
 export async function definirTasa({ monedaId, compra, venta }) {
@@ -122,12 +102,32 @@ export async function asignarDineroTrabajador({ trabajadorId, monedaId, montoCen
   });
   if (error) {
     const message = String(error.message || '');
-    if (message.includes('SALDO_CENTRAL_INSUFICIENTE')) {
-      throw new Error('No hay suficiente dinero en la caja central para asignar ese monto. Revisa el monto o pon más dinero en la caja central.');
-    }
     if (message.includes('TRABAJADOR')) {
       throw new Error('Ese trabajador no pertenece a tu fondo. Elige otro trabajador.');
     }
     throw new Error(rpcMessage(error, 'No se pudo asignar el dinero.'));
+  }
+}
+
+export async function desasignarDineroTrabajador({ trabajadorId, monedaId, montoCents, nota }) {
+  if (!supabase || !navigator.onLine) {
+    throw new Error('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
+  }
+  const { error } = await supabase.rpc('desasignar_fondo', {
+    p_id: crypto.randomUUID(),
+    p_trabajador_id: trabajadorId,
+    p_moneda_id: monedaId,
+    p_monto: montoCents,
+    p_nota: nota?.trim() || null,
+  });
+  if (error) {
+    const message = String(error.message || '');
+    if (message.includes('SALDO_TRABAJADOR_INSUFICIENTE')) {
+      throw new Error('El trabajador no tiene suficiente dinero en esa moneda para desasignar ese monto. Revisa su saldo y el monto.');
+    }
+    if (message.includes('TRABAJADOR')) {
+      throw new Error('Ese trabajador no pertenece a tu fondo. Elige otro trabajador.');
+    }
+    throw new Error(rpcMessage(error, 'No se pudo desasignar el dinero.'));
   }
 }

@@ -1313,3 +1313,196 @@ body {
   border: 1px solid #fdba74;
   vertical-align: middle;
 }
+
+/* ============================================================
+   FONDO 2.0 — capa visual mobile-first (panel del jefe y del
+   trabajador). Sobrescribe la base sin cambiar contratos.
+   ============================================================ */
+:root {
+  --ink: #221133;
+  --muted: #5b5470;
+  --violet: #6d28d9;
+  --violet-dark: #4c1d95;
+  --violet-soft: #f3efff;
+  --line: #e4dcf5;
+  --ok: #166534;
+  --warn: #92400e;
+  --bad: #b91c1c;
+}
+html { -webkit-text-size-adjust: 100%; }
+body {
+  background:
+    radial-gradient(120% 60% at 50% -10%, #e9e2ff 0%, rgba(233,226,255,0) 60%),
+    #faf8ff;
+  color: var(--ink);
+}
+.app { max-width: 680px; padding: 18px 14px 44px; }
+.app > .card { max-width: 620px; }
+.card {
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 22px 18px;
+  box-shadow: 0 18px 44px rgba(76, 29, 149, 0.10);
+}
+.brand { font-size: 0.85rem; letter-spacing: 0.22em; }
+.card h1, .app h1 { font-size: clamp(1.45rem, 6vw, 1.9rem); line-height: 1.15; letter-spacing: -0.01em; }
+.hint { color: var(--muted); }
+
+/* Botones e inputs: grandes, táctiles, sin zoom en iPhone */
+.btn { min-height: 54px; border-radius: 14px; font-size: 1.02rem; padding: 14px 18px; }
+.btn:active { transform: scale(0.99); }
+.btn-small { min-height: 48px; padding: 11px 16px; }
+.field input, .field select, .field textarea, .order-action-form input {
+  min-height: 54px; font-size: 1.05rem; border-radius: 14px; background: #fff;
+}
+.field label { font-size: 0.98rem; }
+.field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px; }
+.field-row .field { min-width: 0; }
+.mode-tab, .sub-tab { min-height: 52px; font-size: 0.95rem; border-radius: 14px; }
+.login-sub { margin-top: 4px !important; }
+
+/* Cabeceras de pantalla con Volver siempre a mano */
+.workers-header, .operations-header, .orders-header, .sync-header {
+  position: sticky; top: 0; z-index: 5;
+  margin: -22px -18px 16px; padding: 16px 18px 12px;
+  background: rgba(255,255,255,0.92); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line); border-radius: 22px 22px 0 0;
+}
+.workers-header .btn-small, .operations-header .btn-small,
+.orders-header .btn-small, .sync-header .btn-small { flex: 0 0 auto; }
+
+/* Panel (dashboard) */
+.dashboard { text-align: left; }
+.dashboard-head {
+  margin: -22px -18px 18px; padding: 22px 18px 18px;
+  border-radius: 22px 22px 18px 18px; color: #fff;
+  background: linear-gradient(140deg, #7c3aed 0%, #5b21b6 55%, #4c1d95 100%);
+}
+.dashboard-head .brand { color: #e9e2ff; margin: 0; }
+.dashboard-head h1 { color: #fff; margin: 10px 0 6px; overflow-wrap: anywhere; }
+.dashboard-sub { color: #e9e2ff; font-size: 0.98rem; }
+.dashboard-brand-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.role-chip, .net-chip {
+  padding: 4px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 800;
+  letter-spacing: 0.04em; text-transform: uppercase;
+}
+.role-chip { background: rgba(255,255,255,0.18); color: #fff; border: 1px solid rgba(255,255,255,0.35); }
+.net-chip-on { background: #dcfce7; color: var(--ok); }
+.net-chip-off { background: #fef3c7; color: var(--warn); }
+.dashboard .welcome-phone { margin: 12px 0 0; color: #e9e2ff; font-size: 0.92rem; overflow-wrap: anywhere; }
+.dashboard .welcome-phone strong { color: #fff; }
+
+.quick-actions {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px; margin: 4px 0 20px;
+}
+.quick-action {
+  display: grid; gap: 4px; align-content: start; text-align: left;
+  min-height: 92px; padding: 16px 14px; cursor: pointer;
+  background: #fff; border: 1.5px solid var(--line); border-radius: 18px;
+  font: inherit; color: var(--ink);
+}
+.quick-action:active { transform: scale(0.99); }
+.quick-action-title { font-size: 1.08rem; font-weight: 800; color: var(--violet-dark); }
+.quick-action-detail { font-size: 0.86rem; line-height: 1.4; color: var(--muted); }
+.quick-action-primary {
+  grid-column: 1 / -1; min-height: 0;
+  background: linear-gradient(140deg, #7c3aed, #5b21b6); border-color: transparent;
+}
+.quick-action-primary .quick-action-title { color: #fff; font-size: 1.2rem; }
+.quick-action-primary .quick-action-detail { color: #e9e2ff; }
+
+/* Tarjetas de trabajador con saldos por moneda */
+.worker-cards { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.worker-card {
+  display: grid; gap: 10px; padding: 16px;
+  background: #fff; border: 1.5px solid var(--line); border-radius: 18px;
+}
+.worker-card-name { font-size: 1.08rem; font-weight: 800; overflow-wrap: anywhere; }
+.worker-card-balances { display: flex; flex-wrap: wrap; gap: 8px; }
+.balance-chip {
+  display: inline-flex; align-items: baseline; gap: 7px;
+  padding: 9px 13px; border-radius: 999px;
+  background: var(--violet-soft); border: 1px solid #ddd0fb;
+  font-variant-numeric: tabular-nums;
+}
+.balance-chip-code { font-size: 0.74rem; font-weight: 800; letter-spacing: 0.06em; color: var(--violet); }
+.balance-chip strong { font-size: 1.08rem; color: var(--violet-dark); }
+.real-block h2 { font-size: 1.08rem; }
+.empty-state {
+  padding: 16px; border: 1.5px dashed #cbbcf5; border-radius: 16px;
+  background: #fbf9ff; color: var(--muted); line-height: 1.5;
+}
+
+/* Secciones del panel del jefe */
+.panel-section {
+  padding: 18px 16px; border: 1.5px solid var(--line);
+  border-radius: 18px; background: #fff; scroll-margin-top: 252px;
+}
+.panel-assign { border-top: 5px solid #7c3aed; }
+.panel-unassign { border-top: 5px solid #d97706; }
+.real-data { gap: 14px; }
+.real-rate { border-radius: 14px; padding: 13px 14px; font-size: 0.95rem; flex-wrap: wrap; }
+
+/* Órdenes */
+.order-form {
+  padding: 18px 16px; border: 1.5px solid var(--line);
+  border-top: 5px solid #7c3aed; border-radius: 18px; background: #fff;
+}
+.order-form-title { margin: 0; font-size: 1.15rem; }
+.optional-details {
+  border: 1.5px dashed #cbbcf5; border-radius: 14px; padding: 6px 14px 14px;
+  background: #fbf9ff;
+}
+.optional-details summary {
+  min-height: 48px; display: flex; align-items: center;
+  font-weight: 700; color: var(--violet-dark); cursor: pointer;
+}
+.optional-details .field { margin-top: 12px; }
+.order-card { border-radius: 18px; padding: 18px 16px; border-width: 1.5px; background: #fff; }
+.order-card-pending { border-left: 6px solid #d97706; }
+.order-beneficiary { font-size: 1.18rem; }
+.order-amount { font-size: 1.18rem; }
+.order-actions { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.order-actions .btn { min-height: 52px; }
+.balances { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.balance { border-radius: 16px; padding: 16px; }
+.balance-value { font-size: 1.3rem; }
+
+/* Sincronización: tarjetas que nunca se salen */
+.sync-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sync-count { min-width: 0; padding: 14px 6px; text-align: center; border-radius: 16px; }
+.sync-count-label {
+  font-size: 0.68rem; letter-spacing: 0.02em; line-height: 1.35;
+  overflow-wrap: anywhere; hyphens: auto;
+}
+.sync-count-value { font-size: 1.5rem; }
+
+/* Invitación y código */
+.invite { border-radius: 18px; padding: 20px 16px; }
+.invite-code { font-size: clamp(1.5rem, 8vw, 1.9rem); }
+.worker-item { border-radius: 14px; padding: 14px; flex-wrap: wrap; }
+
+/* Escritorio digno */
+@media (min-width: 720px) {
+  .app { padding-top: 36px; }
+  .quick-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .quick-action-primary { grid-column: span 1; }
+  .worker-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* Teléfonos estrechos: cero desbordes */
+@media (max-width: 430px) {
+  .app { padding: 12px 10px 40px; }
+  .card { padding: 20px 14px; border-radius: 20px; }
+  .dashboard-head { margin: -20px -14px 16px; padding: 20px 14px 16px; }
+  .workers-header, .operations-header, .orders-header, .sync-header {
+    margin: -20px -14px 14px; padding: 14px 14px 10px;
+  }
+  .field-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .order-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .order-card-top { flex-direction: row; flex-wrap: wrap; }
+  .quick-action { min-height: 86px; padding: 14px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn:active, .quick-action:active { transform: none; }
+}

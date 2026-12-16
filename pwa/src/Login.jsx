@@ -73,7 +73,7 @@ export default function Login({ onLogin }) {
 
   function needSupabase() {
     if (!hasSupabase) {
-      setError('Sin conexión a Supabase: no se puede entrar ahora. Revisa tu conexión.');
+      setError('Sin conexión: no se puede entrar ahora. Revisa tu conexión.');
       return false;
     }
     return true;
@@ -161,7 +161,8 @@ export default function Login({ onLogin }) {
   return (
     <section className="card login" aria-labelledby="login-title">
       <p className="brand">FONDO</p>
-      <h1 id="login-title">Entrar</h1>
+      <h1 id="login-title">Entrar a FONDO</h1>
+      <p className="hint login-sub">El dinero de tu equipo, anotado y al día, sin papeles que se pierdan.</p>
 
       {!hasSupabase && (
         <p className="connection-note" role="status">
@@ -214,7 +215,7 @@ export default function Login({ onLogin }) {
 
           {bossForm === 'entrar' ? (
             <form className="login-form" onSubmit={handleBossSubmit} noValidate>
-              <p className="hint">Cuenta real del jefe en Supabase.</p>
+              <p className="hint">Entra con el correo y la contraseña de tu cuenta de jefe.</p>
               <div className="field">
                 <label htmlFor="boss-email">Correo</label>
                 <input

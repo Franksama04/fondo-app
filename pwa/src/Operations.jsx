@@ -86,13 +86,18 @@ export default function Operations({ session, onBack }) {
   useEffect(() => {
     function handleStatus() {
       setSavedAt(getOfflineStatus().savedAt);
-      if (navigator.onLine) reload();
+      // No recargar aquí: leer/guardar en caché emite este evento y se
+      // crearía un bucle de recargas que satura el teléfono.
+    }
+    function handleOnline() {
+      setSavedAt(getOfflineStatus().savedAt);
+      reload();
     }
     window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
-    window.addEventListener('online', handleStatus);
+    window.addEventListener('online', handleOnline);
     return () => {
       window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
-      window.removeEventListener('online', handleStatus);
+      window.removeEventListener('online', handleOnline);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -121,7 +126,7 @@ export default function Operations({ session, onBack }) {
     }
     if (!selectedRate || !Number.isFinite(rateValue)) {
       setError(
-        'No hay tasa vigente para esa moneda. El jefe debe definir la tasa en "Caja y tasas" primero.',
+        'No hay tasa vigente para esa moneda. El jefe debe definir la tasa en "Asignaciones y tasas" primero.',
       );
       return;
     }
@@ -141,8 +146,8 @@ export default function Operations({ session, onBack }) {
         montoCents: parsedCents,
         tasaId: selectedRate.id,
         nota: note,
-        // Jefe: null (usa la caja central). Trabajador: su propio id.
-        trabajadorId: session?.role === 'trabajador' ? session.userId : null,
+        // Las operaciones son del trabajador, en su propia caja.
+        trabajadorId: session.userId,
       });
 
       setAmount('');
@@ -188,10 +193,26 @@ export default function Operations({ session, onBack }) {
     }
   }
 
-  const myBalances = balances.filter((b) => {
-    if (session?.role === 'jefe') return b.tipo === 'central';
-    return b.trabajador_id === session?.userId;
-  });
+  const myBalances = balances.filter((b) => b.trabajador_id === session?.userId);
+
+  // El jefe no hace operaciones: asigna y desasigna dinero, pone las
+  // tasas y manda las órdenes. Las operaciones son del trabajador.
+  if (session?.role === 'jefe') {
+    return (
+      <section className="card operations" aria-labelledby="operations-title">
+        <p className="brand">FONDO</p>
+        <h1 id="operations-title">Operaciones</h1>
+        <p className="hint">
+          Las operaciones de compra y venta las hace cada trabajador en su
+          caja. Como jefe, asigna y desasigna dinero y pon las tasas en
+          «Asignaciones y tasas», y manda las órdenes desde «Órdenes».
+        </p>
+        <button className="btn btn-secondary" type="button" onClick={onBack}>
+          Volver
+        </button>
+      </section>
+    );
+  }
 
   return (
     <section className="card operations" aria-labelledby="operations-title">

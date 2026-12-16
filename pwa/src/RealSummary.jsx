@@ -4,7 +4,6 @@ import {
   fetchBalances,
   fetchWorkerOrders,
 } from './realData.js';
-import { getOfflineStatus, OFFLINE_STATUS_EVENT } from './offlineCache.js';
 
 const moneyFormatter = new Intl.NumberFormat('es-ES', {
   minimumFractionDigits: 2,
@@ -45,6 +44,16 @@ function formatDate(value) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('es-ES');
 }
 
+function groupBalances(balances) {
+  const byWorker = new Map();
+  for (const balance of balances) {
+    const nombre = balance.nombre || 'Trabajador';
+    if (!byWorker.has(nombre)) byWorker.set(nombre, { nombre, saldos: [] });
+    byWorker.get(nombre).saldos.push(balance);
+  }
+  return [...byWorker.values()];
+}
+
 export default function RealSummary({ session }) {
   const [state, setState] = useState({
     loading: true,
@@ -76,7 +85,7 @@ export default function RealSummary({ session }) {
         if (!active) return;
         setState({
           loading: false,
-          error: error.message || 'No se pudieron cargar los datos reales.',
+          error: error.message || 'No se pudieron cargar tus datos.',
           balances: [],
           rates: [],
           orders: [],
@@ -85,21 +94,21 @@ export default function RealSummary({ session }) {
     }
 
     load();
-    function handleStatus() {
-      if (navigator.onLine) load();
+    // Solo recargar al volver la conexión: leer/guardar en caché emite
+    // el evento de estado y recargar ahí crearía un bucle infinito.
+    function handleOnline() {
+      load();
     }
-    window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
-    window.addEventListener('online', handleStatus);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       active = false;
-      window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
-      window.removeEventListener('online', handleStatus);
+      window.removeEventListener('online', handleOnline);
     };
   }, [session.userId, session.role, session.orgId]);
 
   if (state.loading) {
-    return <p className="hint real-loading">Cargando datos reales…</p>;
+    return <p className="hint real-loading">Cargando tu panel…</p>;
   }
 
   if (state.error) {
@@ -110,25 +119,41 @@ export default function RealSummary({ session }) {
     );
   }
 
+  // Sin caja central: solo se muestran las cajas de los trabajadores
+  // (para el jefe, las de su equipo; para el trabajador, la suya).
+  const visibleBalances = state.balances.filter((b) => b.tipo === 'trabajador');
+  const sortedOrders = [...state.orders].sort(
+    (a, b) =>
+      (a.estado === 'pendiente' ? 0 : 1) - (b.estado === 'pendiente' ? 0 : 1) ||
+      String(b.creada_en || '').localeCompare(String(a.creada_en || '')),
+  );
+  const pendingOrders = state.orders.filter((o) => o.estado === 'pendiente').length;
+
   return (
     <div className="real-data">
       <section className="real-block" aria-labelledby="real-balances-title">
-        <h2 id="real-balances-title">Saldos reales</h2>
-        {state.balances.length === 0 ? (
-          <p className="hint">No hay saldos visibles todavía.</p>
+        <h2 id="real-balances-title">{session.role === 'jefe' ? 'Dinero de tu equipo' : 'Mi dinero'}</h2>
+        {visibleBalances.length === 0 ? (
+          <p className="empty-state">
+            {session.role === 'jefe'
+              ? 'Todavía no hay cajas de trabajadores. Invita a tu primer trabajador y asígnale dinero: su caja aparecerá aquí.'
+              : 'Todavía no tienes saldo. Cuando tu jefe te asigne dinero, aparecerá aquí.'}
+          </p>
         ) : (
-          <ul className="real-balances">
-            {state.balances.map((balance) => (
-              <li className="real-balance" key={balance.cuenta_id}>
-                <div className="real-balance-info">
-                  <span className="real-balance-name">{balance.nombre}</span>
-                  <span className="real-balance-type">
-                    {balance.tipo === 'central' ? 'Caja central' : 'Caja trabajador'}
-                  </span>
-                </div>
-                <strong className="real-balance-value">
-                  {balance.moneda_codigo} {formatCents(balance.saldo)}
-                </strong>
+          <ul className="worker-cards">
+            {groupBalances(visibleBalances).map((worker) => (
+              <li className="worker-card" key={worker.nombre}>
+                <span className="worker-card-name">
+                  {session.role === 'jefe' ? worker.nombre : 'Mi caja'}
+                </span>
+                <span className="worker-card-balances">
+                  {worker.saldos.map((balance) => (
+                    <span className="balance-chip" key={balance.cuenta_id}>
+                      <span className="balance-chip-code">{balance.moneda_codigo}</span>
+                      <strong>{formatCents(balance.saldo)}</strong>
+                    </span>
+                  ))}
+                </span>
               </li>
             ))}
           </ul>
@@ -136,7 +161,7 @@ export default function RealSummary({ session }) {
       </section>
 
       <section className="real-block" aria-labelledby="real-rates-title">
-        <h2 id="real-rates-title">Tasa vigente</h2>
+        <h2 id="real-rates-title">Tasas vigentes</h2>
         {state.rates.length === 0 ? (
           <p className="hint">No hay tasa vigente registrada.</p>
         ) : (
@@ -156,12 +181,15 @@ export default function RealSummary({ session }) {
 
       {session.role === 'trabajador' && (
         <section className="real-block" aria-labelledby="real-orders-title">
-          <h2 id="real-orders-title">Mis órdenes</h2>
+          <h2 id="real-orders-title">
+            Mis órdenes
+            {pendingOrders > 0 ? ` · ${pendingOrders} pendiente(s)` : ''}
+          </h2>
           {state.orders.length === 0 ? (
-            <p className="hint">Aún no tienes órdenes.</p>
+            <p className="empty-state">Aún no tienes órdenes. Cuando tu jefe te mande una, aparecerá aquí.</p>
           ) : (
             <ul className="real-orders">
-              {state.orders.map((order) => {
+              {sortedOrders.map((order) => {
                 const status = ORDER_STATUS[order.estado] || {
                   label: order.estado,
                   className: 'pending',

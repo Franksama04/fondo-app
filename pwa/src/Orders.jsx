@@ -125,6 +125,16 @@ function mergePendingSolicitudes(server, queue) {
   return merged;
 }
 
+function groupBalances(balances) {
+  const byWorker = new Map();
+  for (const balance of balances) {
+    const nombre = balance.nombre || 'Trabajador';
+    if (!byWorker.has(nombre)) byWorker.set(nombre, { nombre, saldos: [] });
+    byWorker.get(nombre).saldos.push(balance);
+  }
+  return [...byWorker.values()];
+}
+
 export default function Orders({ session, onBack }) {
   const online = useOnlineStatus();
   const isBoss = session?.role === 'jefe';
@@ -201,13 +211,18 @@ export default function Orders({ session, onBack }) {
   useEffect(() => {
     function handleStatus() {
       setSavedAt(getOfflineStatus().savedAt);
-      if (navigator.onLine) reload();
+      // No recargar aquí: leer/guardar en caché emite este evento y se
+      // crearía un bucle de recargas que satura el teléfono.
+    }
+    function handleOnline() {
+      setSavedAt(getOfflineStatus().savedAt);
+      reload();
     }
     window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
-    window.addEventListener('online', handleStatus);
+    window.addEventListener('online', handleOnline);
     return () => {
       window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
-      window.removeEventListener('online', handleStatus);
+      window.removeEventListener('online', handleOnline);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -215,7 +230,9 @@ export default function Orders({ session, onBack }) {
   const selectedWorker = workers.find((w) => w.id === workerId) || null;
   const selectedMoneda = monedas.find((m) => m.id === currency) || null;
   const myBalances = balances.filter((b) => {
-    if (isBoss) return b.tipo === 'central';
+    // Sin caja central: el jefe ve las cajas de sus trabajadores;
+    // el trabajador, solo la suya.
+    if (isBoss) return b.tipo === 'trabajador';
     return b.trabajador_id === session?.userId;
   });
 
@@ -233,8 +250,8 @@ export default function Orders({ session, onBack }) {
       setFormError('Selecciona un trabajador.');
       return;
     }
-    if (!beneficiary.trim() || !phone.trim() || !address.trim()) {
-      setFormError('Ingresa nombre, teléfono y dirección del beneficiario.');
+    if (!beneficiary.trim()) {
+      setFormError('Ingresa el nombre del beneficiario. El teléfono y la dirección son opcionales.');
       return;
     }
     if (!currency) {
@@ -464,27 +481,57 @@ export default function Orders({ session, onBack }) {
       )}
 
       {loading ? (
-        <p className="hint">Cargando órdenes reales…</p>
+        <p className="hint">Cargando órdenes…</p>
       ) : loadError ? (
         <p className="form-error" role="alert">
           {loadError}
         </p>
       ) : (
         <>
-          <section className="balances" aria-label="Saldos reales actuales">
-            {myBalances.length === 0 ? (
-              <p className="hint">No hay saldos visibles todavía.</p>
-            ) : (
-              myBalances.map((balance) => (
-                <div className="balance" key={balance.cuenta_id}>
-                  <span className="balance-label">Saldo {balance.moneda_codigo}</span>
-                  <strong className="balance-value">
-                    {formatOrderMoney(balance.saldo, balance.moneda_codigo)}
-                  </strong>
-                </div>
-              ))
-            )}
-          </section>
+          {isBoss ? (
+            <section aria-label="Dinero de tu equipo">
+              {myBalances.length === 0 ? (
+                <p className="empty-state">
+                  Todavía no hay cajas de trabajadores. Invita a tu primer
+                  trabajador y asígnale dinero.
+                </p>
+              ) : (
+                <ul className="worker-cards">
+                  {groupBalances(myBalances).map((worker) => (
+                    <li className="worker-card" key={worker.nombre}>
+                      <span className="worker-card-name">{worker.nombre}</span>
+                      <span className="worker-card-balances">
+                        {worker.saldos.map((balance) => (
+                          <span className="balance-chip" key={balance.cuenta_id}>
+                            <span className="balance-chip-code">{balance.moneda_codigo}</span>
+                            <strong>{formatOrderMoney(balance.saldo, '')}</strong>
+                          </span>
+                        ))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : (
+            <section className="balances" aria-label="Mi dinero">
+              {myBalances.length === 0 ? (
+                <p className="empty-state">
+                  Todavía no tienes saldo. Cuando tu jefe te asigne dinero,
+                  aparecerá aquí.
+                </p>
+              ) : (
+                myBalances.map((balance) => (
+                  <div className="balance" key={balance.cuenta_id}>
+                    <span className="balance-label">Saldo {balance.moneda_codigo}</span>
+                    <strong className="balance-value">
+                      {formatOrderMoney(balance.saldo, balance.moneda_codigo)}
+                    </strong>
+                  </div>
+                ))
+              )}
+            </section>
+          )}
 
           {feedback && (
             <p
@@ -497,6 +544,8 @@ export default function Orders({ session, onBack }) {
 
           {isBoss && (
             <form className="login-form order-form" onSubmit={handleCreate} noValidate>
+              <h2 className="order-form-title">Nueva orden</h2>
+              <p className="hint">Solo el nombre y el monto son obligatorios.</p>
               <div className="field">
                 <label htmlFor="order-worker">Trabajador</label>
                 <select
@@ -527,13 +576,13 @@ export default function Orders({ session, onBack }) {
               </div>
 
               <div className="field">
-                <label htmlFor="order-beneficiary">Beneficiario</label>
+                <label htmlFor="order-beneficiary">Nombre de quien recibe el dinero</label>
                 <input
                   id="order-beneficiary"
                   name="order-beneficiary"
                   type="text"
                   autoComplete="name"
-                  placeholder="Nombre y apellidos"
+                  placeholder="Ej. María Pérez"
                   value={beneficiary}
                   onChange={(event) => {
                     setBeneficiary(event.target.value);
@@ -542,39 +591,7 @@ export default function Orders({ session, onBack }) {
                 />
               </div>
 
-              <div className="field">
-                <label htmlFor="order-phone">Teléfono del beneficiario</label>
-                <input
-                  id="order-phone"
-                  name="order-phone"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  placeholder="Teléfono de contacto"
-                  value={phone}
-                  onChange={(event) => {
-                    setPhone(event.target.value);
-                    clearFormMessages();
-                  }}
-                />
-              </div>
-
-              <div className="field">
-                <label htmlFor="order-address">Dirección</label>
-                <input
-                  id="order-address"
-                  name="order-address"
-                  type="text"
-                  autoComplete="street-address"
-                  placeholder="Calle, número, municipio"
-                  value={address}
-                  onChange={(event) => {
-                    setAddress(event.target.value);
-                    clearFormMessages();
-                  }}
-                />
-              </div>
-
+              <div className="field-row">
               <div className="field">
                 <label htmlFor="order-currency">Moneda</label>
                 <select
@@ -612,6 +629,44 @@ export default function Orders({ session, onBack }) {
                 <small>Máximo dos decimales. Sin comisiones.</small>
               </div>
 
+              </div>
+              <details className="optional-details">
+                <summary>Datos opcionales (teléfono, dirección, nota)</summary>
+                <p className="hint">Si es un cliente fijo, puedes dejarlos vacíos.</p>
+              <div className="field">
+                <label htmlFor="order-phone">Teléfono del beneficiario (opcional)</label>
+                <input
+                  id="order-phone"
+                  name="order-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="Teléfono de contacto"
+                  value={phone}
+                  onChange={(event) => {
+                    setPhone(event.target.value);
+                    clearFormMessages();
+                  }}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="order-address">Dirección (opcional)</label>
+                <input
+                  id="order-address"
+                  name="order-address"
+                  type="text"
+                  autoComplete="street-address"
+                  placeholder="Calle, número, municipio"
+                  value={address}
+                  onChange={(event) => {
+                    setAddress(event.target.value);
+                    clearFormMessages();
+                  }}
+                />
+              </div>
+
+
               <div className="field">
                 <label htmlFor="order-note">Nota (opcional)</label>
                 <textarea
@@ -623,7 +678,7 @@ export default function Orders({ session, onBack }) {
                   onChange={(event) => setNote(event.target.value)}
                 />
               </div>
-
+              </details>
               {formError && (
                 <p className="form-error" role="alert">
                   {formError}
@@ -684,7 +739,7 @@ export default function Orders({ session, onBack }) {
           )}
 
           <section className="order-list" aria-labelledby="order-list-title">
-            <h2 id="order-list-title">Órdenes reales</h2>
+            <h2 id="order-list-title">Órdenes</h2>
             <p className="hint order-list-hint">
               {isBoss
                 ? 'Solo tú, como jefe, puedes cancelar una orden pendiente. La entrega la confirma el trabajador asignado.'
@@ -692,17 +747,17 @@ export default function Orders({ session, onBack }) {
             </p>
 
             {visibleOrders.length === 0 ? (
-              <p className="hint">Aún no hay órdenes.</p>
+              <p className="empty-state">Aún no hay órdenes. Cuando se cree la primera, aparecerá aquí.</p>
             ) : (
               <ul>
-                {visibleOrders.map((order) => {
+                {[...visibleOrders].sort((a, b) => (a.estado === 'pendiente' ? 0 : 1) - (b.estado === 'pendiente' ? 0 : 1) || String(b.creada_en || '').localeCompare(String(a.creada_en || ''))).map((order) => {
                   const isAssignedWorker =
                     !isBoss && order.trabajador_id === session?.userId;
                   const isActionOpen = action?.orderId === order.id;
                   const receipt = receipts[order.id];
 
                   return (
-                    <li className="order-card" key={order.id}>
+                    <li className={order.estado === 'pendiente' ? 'order-card order-card-pending' : 'order-card'} key={order.id}>
                       <div className="order-card-top">
                         <div>
                           <span className={`order-status order-status-${order.estado === 'completada' ? 'delivered' : order.estado === 'fallida' ? 'failed' : order.estado === 'cancelada' ? 'cancelled' : 'pending'}`}>
@@ -721,14 +776,18 @@ export default function Orders({ session, onBack }) {
                           <dt>Código</dt>
                           <dd>{order.codigo}</dd>
                         </div>
-                        <div>
-                          <dt>Teléfono</dt>
-                          <dd>{order.beneficiario_telefono}</dd>
-                        </div>
-                        <div>
-                          <dt>Dirección</dt>
-                          <dd>{order.beneficiario_direccion}</dd>
-                        </div>
+                        {order.beneficiario_telefono && (
+                          <div>
+                            <dt>Teléfono</dt>
+                            <dd>{order.beneficiario_telefono}</dd>
+                          </div>
+                        )}
+                        {order.beneficiario_direccion && (
+                          <div>
+                            <dt>Dirección</dt>
+                            <dd>{order.beneficiario_direccion}</dd>
+                          </div>
+                        )}
                         <div>
                           <dt>Creada</dt>
                           <dd>{formatDate(order.creada_en)}</dd>

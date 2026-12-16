@@ -7,7 +7,6 @@ import {
 } from './syncQueue.js';
 import { replayPendingOperation } from './realOperations.js';
 import { replayPendingOrderItem } from './realOrders.js';
-import { replayPendingArqueo } from './realArqueos.js';
 import { hasSupabase } from './supabase.js';
 
 // Sincronización real: los pendientes se reenvían por las RPC de Supabase,
@@ -33,7 +32,12 @@ async function sendQueueItem(item) {
   }
 
   if (item.type === 'arqueo') {
-    return replayPendingArqueo(item);
+    // Registro de una versión anterior: ya no hay cierres de caja en el
+    // modelo, así que no se envía. Queda guardado en el equipo, sin
+    // borrarse, y el resto de pendientes sigue su curso.
+    throw new Error(
+      'Este registro es de la versión anterior y ya no se envía. Sigue guardado en este equipo.',
+    );
   }
 
   throw new Error(

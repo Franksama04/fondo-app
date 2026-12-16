@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import { fetchActiveRates, fetchBalances, fetchMonedas } from './realData.js';
-import { asignarDineroTrabajador, cargarTrabajadoresCaja, definirTasa, parseMoneyToCents, registrarAporte, registrarRetiro } from './caja.js';
-import { getOfflineStatus, OFFLINE_STATUS_EVENT, formatSavedAt, isNetworkError } from './offlineCache.js';
+import {
+  asignarDineroTrabajador,
+  cargarTrabajadoresCaja,
+  definirTasa,
+  desasignarDineroTrabajador,
+  parseMoneyToCents,
+} from './caja.js';
+import { getOfflineStatus, OFFLINE_STATUS_EVENT } from './offlineCache.js';
 import { useOnlineStatus } from './useOnline.js';
 
 const moneyFormatter = new Intl.NumberFormat('es-ES', {
@@ -15,10 +21,22 @@ function formatCents(cents) {
   return moneyFormatter.format(value / 100);
 }
 
-// Solo jefe. Poner/sacar dinero de la caja central y cambiar tasas, todo
-// contra Supabase. Los saldos no se escriben a mano: cada aporte/retiro es
-// un movimiento en el libro, y cada cambio de tasa cierra la anterior.
-export default function CajaYTasas({ onBack }) {
+// Agrupa las cajas por trabajador para ver su dinero de un vistazo.
+function groupBalances(balances) {
+  const byWorker = new Map();
+  for (const balance of balances) {
+    const nombre = balance.nombre || 'Trabajador';
+    if (!byWorker.has(nombre)) byWorker.set(nombre, { nombre, saldos: [] });
+    byWorker.get(nombre).saldos.push(balance);
+  }
+  return [...byWorker.values()];
+}
+
+// Solo jefe. No hay caja central ni operaciones del jefe: aquí asigna
+// dinero directo a la caja de cada trabajador, lo recoge desasignando
+// (el cierre manual) y pone las tasas. Asignar, desasignar y cambiar
+// tasas se confirman con conexión en el momento.
+export default function CajaYTasas({ onBack, focus }) {
   const online = useOnlineStatus();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -26,14 +44,7 @@ export default function CajaYTasas({ onBack }) {
   const [balances, setBalances] = useState([]);
   const [rates, setRates] = useState([]);
   const [savedAt, setSavedAt] = useState(() => getOfflineStatus().savedAt);
-
-  const [moveMoneda, setMoveMoneda] = useState('');
-  const [moveTipo, setMoveTipo] = useState('aporte');
-  const [moveMonto, setMoveMonto] = useState('');
-  const [moveNota, setMoveNota] = useState('');
-  const [moveError, setMoveError] = useState('');
-  const [moveSuccess, setMoveSuccess] = useState('');
-  const [moveWorking, setMoveWorking] = useState(false);
+  const [trabajadores, setTrabajadores] = useState([]);
 
   const [rateMoneda, setRateMoneda] = useState('');
   const [rateCompra, setRateCompra] = useState('');
@@ -42,41 +53,28 @@ export default function CajaYTasas({ onBack }) {
   const [rateSuccess, setRateSuccess] = useState('');
   const [rateWorking, setRateWorking] = useState(false);
 
-  const [trabajadores, setTrabajadores] = useState([]);
-  const [assignTrabajador, setAssignTrabajador] = useState('');
-  const [assignMoneda, setAssignMoneda] = useState('');
-  const [assignMonto, setAssignMonto] = useState('');
-  const [assignNota, setAssignNota] = useState('');
-  const [assignError, setAssignError] = useState('');
-  const [assignSuccess, setAssignSuccess] = useState('');
-  const [assignWorking, setAssignWorking] = useState(false);
-
   async function reload() {
     setLoading(true);
     setLoadError('');
     try {
-      const [loadedMonedas, loadedBalances, loadedRates, loadedTrabajadores] = await Promise.all([
-        fetchMonedas(),
-        fetchBalances(),
-        fetchActiveRates(),
-        cargarTrabajadoresCaja(),
-      ]);
+      const [loadedMonedas, loadedBalances, loadedRates, loadedTrabajadores] =
+        await Promise.all([
+          fetchMonedas(),
+          fetchBalances(),
+          fetchActiveRates(),
+          cargarTrabajadoresCaja(),
+        ]);
       setMonedas(loadedMonedas);
       setBalances(loadedBalances);
       setRates(loadedRates);
       setTrabajadores(loadedTrabajadores);
-      if (loadedTrabajadores.length > 0) {
-        setAssignTrabajador((current) => current || loadedTrabajadores[0].id);
-      }
       setSavedAt(getOfflineStatus().savedAt);
       if (loadedMonedas.length > 0) {
-        setMoveMoneda((current) => current || loadedMonedas[0].id);
-        setAssignMoneda((current) => current || loadedMonedas[0].id);
         const noBase = loadedMonedas.filter((m) => !m.es_base);
         setRateMoneda((current) => current || noBase[0]?.id || '');
       }
     } catch (error) {
-      setLoadError(error.message || 'No se pudieron cargar la caja y las tasas.');
+      setLoadError(error.message || 'No se pudieron cargar las asignaciones y las tasas.');
     } finally {
       setLoading(false);
     }
@@ -93,93 +91,17 @@ export default function CajaYTasas({ onBack }) {
       // No recargar aquí: guardar en caché emite este evento y se crearía un bucle.
     }
     window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
-    function handleOnline() { setSavedAt(getOfflineStatus().savedAt); reload(); } window.addEventListener('online', handleOnline);
+    function handleOnline() {
+      setSavedAt(getOfflineStatus().savedAt);
+      reload();
+    }
+    window.addEventListener('online', handleOnline);
     return () => {
       window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
       window.removeEventListener('online', handleOnline);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  async function handleMove(event) {
-    event.preventDefault();
-    if (!navigator.onLine) {
-      setMoveError('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
-      return;
-    }
-    const cents = parseMoneyToCents(moveMonto);
-    if (!moveMoneda) {
-      setMoveError('Elige una moneda.');
-      return;
-    }
-    if (cents === null) {
-      setMoveError('El monto debe ser mayor que 0, con dos decimales como máximo.');
-      return;
-    }
-    setMoveError('');
-    setMoveSuccess('');
-    setMoveWorking(true);
-    try {
-      if (moveTipo === 'aporte') {
-        await registrarAporte({ monedaId: moveMoneda, montoCents: cents, nota: moveNota });
-        setMoveSuccess(`Aporte registrado: ${formatCents(cents)} en la caja central.`);
-      } else {
-        await registrarRetiro({ monedaId: moveMoneda, montoCents: cents, nota: moveNota });
-        setMoveSuccess(`Retiro registrado: ${formatCents(cents)} de la caja central.`);
-      }
-      setMoveMonto('');
-      setMoveNota('');
-      await reload();
-    } catch (error) {
-      setMoveError(isNetworkError(error) ? 'Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.' : (error.message || 'No se pudo mover el dinero.'));
-    } finally {
-      setMoveWorking(false);
-    }
-  }
-
-  async function handleAssign(event) {
-    event.preventDefault();
-    setAssignError('');
-    setAssignSuccess('');
-    if (!navigator.onLine) {
-      setAssignError('Para asignar dinero hace falta conexión en el momento. Cuando vuelva, inténtalo de nuevo; el resto de la app sigue disponible con los datos guardados.');
-      return;
-    }
-    if (!assignTrabajador) {
-      setAssignError('Elige un trabajador.');
-      return;
-    }
-    if (!assignMoneda) {
-      setAssignError('Elige una moneda.');
-      return;
-    }
-    const cents = parseMoneyToCents(assignMonto);
-    if (cents === null || cents <= 0) {
-      setAssignError('Escribe un monto mayor que cero, por ejemplo 100 o 100.50.');
-      return;
-    }
-    const trabajador = trabajadores.find((item) => item.id === assignTrabajador);
-    const moneda = monedas.find((item) => item.id === assignMoneda);
-    setAssignWorking(true);
-    try {
-      await asignarDineroTrabajador({
-        trabajadorId: assignTrabajador,
-        monedaId: assignMoneda,
-        montoCents: cents,
-        nota: assignNota,
-      });
-      setAssignMonto('');
-      setAssignNota('');
-      await reload();
-      setAssignSuccess(
-        'Listo: asignaste ' + formatCents(cents) + ' ' + (moneda?.codigo || '') + ' a ' + (trabajador?.nombre || 'el trabajador') + '. Los saldos ya están actualizados.',
-      );
-    } catch (error) {
-      setAssignError(error.message || 'No se pudo asignar el dinero.');
-    } finally {
-      setAssignWorking(false);
-    }
-  }
 
   async function handleRate(event) {
     event.preventDefault();
@@ -201,25 +123,42 @@ export default function CajaYTasas({ onBack }) {
       setRateVenta('');
       await reload();
     } catch (error) {
-      setRateError(isNetworkError(error) ? 'Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.' : (error.message || 'No se pudo cambiar la tasa.'));
+      setRateError(error.message || 'No se pudo cambiar la tasa.');
     } finally {
       setRateWorking(false);
     }
   }
 
+  useEffect(() => {
+    if (loading || !focus) return undefined;
+    const timer = setTimeout(() => {
+      document
+        .getElementById(`seccion-${focus}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [loading, focus]);
+
   const rateByMoneda = new Map(rates.map((r) => [r.moneda_id, r]));
-  const centralBalances = balances.filter((b) => b.tipo === 'central');
+  const workerBalances = balances.filter((b) => b.tipo === 'trabajador');
 
   return (
-    <section className="card" aria-labelledby="caja-title">
+    <section className="card" aria-labelledby="asignaciones-title">
       <div className="operations-header">
         <div>
           <p className="brand">FONDO</p>
-          <h1 id="caja-title">Caja y tasas</h1>
+          <h1 id="asignaciones-title">Asignaciones y tasas</h1>
           <p className="hint">
-            Solo el jefe. El dinero se mueve con aportes y retiros; el saldo nunca
-            se escribe a mano.
+            Solo el jefe. Asigna dinero a cada trabajador, recógelo
+            desasignando cuando cierres con él, y pon las tasas. Estas
+            acciones se confirman con conexión en el momento.
           </p>
+          {!online && (
+            <p className="hint">
+              Ahora mismo no hay conexión: puedes ver los datos guardados y
+              asignar, desasignar o cambiar tasas cuando vuelva internet.
+            </p>
+          )}
         </div>
         <button className="btn btn-secondary btn-small" type="button" onClick={onBack}>
           Volver
@@ -227,138 +166,56 @@ export default function CajaYTasas({ onBack }) {
       </div>
 
       {loading ? (
-        <p className="hint">Cargando caja y tasas…</p>
+        <p className="hint">Cargando asignaciones y tasas…</p>
       ) : loadError ? (
         <p className="form-error" role="alert">
           {loadError}
         </p>
       ) : (
         <>
-          <section className="real-block" aria-labelledby="caja-saldos-title">
-            <h2 id="caja-saldos-title">Caja central ahora</h2>
-            {centralBalances.length === 0 ? (
-              <p className="hint">No hay saldos visibles todavía.</p>
+          <section className="real-block panel-section" aria-labelledby="saldos-trabajadores-title">
+            <h2 id="saldos-trabajadores-title">Saldos de los trabajadores</h2>
+            {workerBalances.length === 0 ? (
+              <p className="hint">
+                Todavía no hay saldos de trabajadores. Cuando añadas un
+                trabajador y le asignes dinero, su caja aparecerá aquí.
+              </p>
             ) : (
-              <ul className="real-balances">
-                {centralBalances.map((balance) => (
-                  <li className="real-balance" key={balance.cuenta_id}>
-                    <div className="real-balance-info">
-                      <span className="real-balance-name">{balance.nombre}</span>
-                      <span className="real-balance-type">Caja central</span>
-                    </div>
-                    <strong className="real-balance-value">
-                      {balance.moneda_codigo} {formatCents(balance.saldo)}
-                    </strong>
+              <ul className="worker-cards">
+                {groupBalances(workerBalances).map((worker) => (
+                  <li className="worker-card" key={worker.nombre}>
+                    <span className="worker-card-name">{worker.nombre}</span>
+                    <span className="worker-card-balances">
+                      {worker.saldos.map((balance) => (
+                        <span className="balance-chip" key={balance.cuenta_id}>
+                          <span className="balance-chip-code">{balance.moneda_codigo}</span>
+                          <strong>{formatCents(balance.saldo)}</strong>
+                        </span>
+                      ))}
+                    </span>
                   </li>
                 ))}
               </ul>
             )}
           </section>
 
-          <section className="real-block" aria-labelledby="caja-mover-title">
-            <h2 id="caja-mover-title">Poner o sacar dinero</h2>
-            <form className="login-form" onSubmit={handleMove} noValidate>
-              <div className="field">
-                <label htmlFor="move-tipo">Movimiento</label>
-                <select
-                  id="move-tipo"
-                  value={moveTipo}
-                  onChange={(event) => {
-                    setMoveTipo(event.target.value);
-                    setMoveError('');
-                    setMoveSuccess('');
-                  }}
-                >
-                  <option value="aporte">Poner dinero (aporte)</option>
-                  <option value="retiro">Sacar dinero (retiro)</option>
-                </select>
-              </div>
+          <MoverDineroSection
+            modo="asignar"
+            trabajadores={trabajadores}
+            monedas={monedas}
+            online={online}
+            onDone={reload}
+          />
+          <MoverDineroSection
+            modo="desasignar"
+            trabajadores={trabajadores}
+            monedas={monedas}
+            online={online}
+            onDone={reload}
+          />
 
-              <div className="field">
-                <label htmlFor="move-moneda">Moneda</label>
-                <select
-                  id="move-moneda"
-                  value={moveMoneda}
-                  onChange={(event) => setMoveMoneda(event.target.value)}
-                >
-                  {monedas.map((moneda) => (
-                    <option key={moneda.id} value={moneda.id}>
-                      {moneda.codigo} — {moneda.nombre}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="field">
-                <label htmlFor="move-monto">Monto</label>
-                <input
-                  id="move-monto"
-                  type="text"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  placeholder="Ej. 100"
-                  value={moveMonto}
-                  onChange={(event) => {
-                    setMoveMonto(event.target.value);
-                    setMoveError('');
-                  }}
-                />
-                <small>Máximo dos decimales.</small>
-              </div>
-
-              <div className="field">
-                <label htmlFor="move-nota">Nota (opcional)</label>
-                <input
-                  id="move-nota"
-                  type="text"
-                  autoComplete="off"
-                  placeholder="Ej. Fondo inicial"
-                  value={moveNota}
-                  onChange={(event) => setMoveNota(event.target.value)}
-                />
-              </div>
-
-              {moveError && (
-                <p className="form-error" role="alert">
-                  {moveError}
-                </p>
-              )}
-              {moveSuccess && (
-                <p className="form-success" role="status">
-                  {moveSuccess}
-                </p>
-              )}
-
-              <button className="btn" type="submit" disabled={moveWorking}>
-                {moveWorking
-                  ? 'Guardando…'
-                  : moveTipo === 'aporte'
-                    ? 'Poner dinero en la caja'
-                    : 'Sacar dinero de la caja'}
-              </button>
-            </form>
-          </section>
-
-          <AsignarDineroSection
-        trabajadores={trabajadores}
-        monedas={monedas}
-        online={online}
-        assignTrabajador={assignTrabajador}
-        setAssignTrabajador={setAssignTrabajador}
-        assignMoneda={assignMoneda}
-        setAssignMoneda={setAssignMoneda}
-        assignMonto={assignMonto}
-        setAssignMonto={setAssignMonto}
-        assignNota={assignNota}
-        setAssignNota={setAssignNota}
-        assignError={assignError}
-        assignSuccess={assignSuccess}
-        assignWorking={assignWorking}
-        onAssign={handleAssign}
-      />
-
-      <section className="real-block" aria-labelledby="caja-tasas-title">
-            <h2 id="caja-tasas-title">Cambiar tasa</h2>
+          <section className="real-block panel-section" id="seccion-tasas" aria-labelledby="tasas-title">
+            <h2 id="tasas-title">Cambiar tasa</h2>
             <p className="hint">
               La tasa nueva cierra la anterior. La moneda base (CUP) no lleva tasa.
             </p>
@@ -443,50 +300,104 @@ export default function CajaYTasas({ onBack }) {
   );
 }
 
+// Asignar (poner dinero en la caja del trabajador) y desasignar
+// (recogerlo, el cierre manual) comparten formulario.
+function MoverDineroSection({ modo, trabajadores, monedas, online, onDone }) {
+  const esAsignar = modo === 'asignar';
+  const [trabajadorId, setTrabajadorId] = useState('');
+  const [monedaId, setMonedaId] = useState('');
+  const [monto, setMonto] = useState('');
+  const [nota, setNota] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [working, setWorking] = useState(false);
 
-function AsignarDineroSection({
-  trabajadores,
-  monedas,
-  online,
-  assignTrabajador,
-  setAssignTrabajador,
-  assignMoneda,
-  setAssignMoneda,
-  assignMonto,
-  setAssignMonto,
-  assignNota,
-  setAssignNota,
-  assignError,
-  assignSuccess,
-  assignWorking,
-  onAssign,
-}) {
+  useEffect(() => {
+    if (!trabajadorId && trabajadores.length > 0) setTrabajadorId(trabajadores[0].id);
+  }, [trabajadores, trabajadorId]);
+  useEffect(() => {
+    if (!monedaId && monedas.length > 0) setMonedaId(monedas[0].id);
+  }, [monedas, monedaId]);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError('');
+    setSuccess('');
+    if (!navigator.onLine) {
+      setError(
+        esAsignar
+          ? 'Para asignar dinero hace falta conexión en el momento. Cuando vuelva, inténtalo de nuevo; el resto de la app sigue disponible con los datos guardados.'
+          : 'Para desasignar dinero hace falta conexión en el momento. Cuando vuelva, inténtalo de nuevo; el resto de la app sigue disponible con los datos guardados.',
+      );
+      return;
+    }
+    if (!trabajadorId) {
+      setError('Elige un trabajador.');
+      return;
+    }
+    if (!monedaId) {
+      setError('Elige una moneda.');
+      return;
+    }
+    const cents = parseMoneyToCents(monto);
+    if (cents === null || cents <= 0) {
+      setError('Escribe un monto mayor que cero, por ejemplo 100 o 100.50.');
+      return;
+    }
+    const trabajador = trabajadores.find((item) => item.id === trabajadorId);
+    const moneda = monedas.find((item) => item.id === monedaId);
+    setWorking(true);
+    try {
+      const args = { trabajadorId, monedaId, montoCents: cents, nota };
+      if (esAsignar) {
+        await asignarDineroTrabajador(args);
+      } else {
+        await desasignarDineroTrabajador(args);
+      }
+      setMonto('');
+      setNota('');
+      await onDone();
+      setSuccess(
+        esAsignar
+          ? `Listo: asignaste ${formatCents(cents)} ${moneda?.codigo || ''} a ${trabajador?.nombre || 'el trabajador'}. Los saldos ya están actualizados.`
+          : `Listo: desasignaste ${formatCents(cents)} ${moneda?.codigo || ''} de ${trabajador?.nombre || 'el trabajador'}. Los saldos ya están actualizados.`,
+      );
+    } catch (submitError) {
+      setError(submitError.message || 'No se pudo completar la acción.');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  const idBase = esAsignar ? 'assign' : 'unassign';
   return (
-    <section className="real-block" aria-labelledby="asignar-dinero">
-      <h2 id="asignar-dinero">Asignar dinero a un trabajador</h2>
+    <section
+      className={esAsignar ? 'real-block panel-section panel-assign' : 'real-block panel-section panel-unassign'}
+      id={esAsignar ? 'seccion-asignar' : 'seccion-desasignar'}
+      aria-labelledby={`${idBase}-dinero`}
+    >
+      <h2 id={`${idBase}-dinero`}>
+        {esAsignar ? 'Asignar dinero a un trabajador' : 'Desasignar dinero de un trabajador'}
+      </h2>
       <p className="hint">
-        Pasa dinero de la caja central al fondo de un trabajador de tu equipo. El saldo de la caja
-        baja y el del trabajador sube en la misma moneda.
-      </p>
-      <p className="hint">
-        Como al poner o sacar dinero de la caja, esta acción se confirma con conexión en el
-        momento. Si ahora no hay conexión, puedes intentarlo cuando vuelva; el resto de la app
-        sigue disponible con los datos guardados.
+        {esAsignar
+          ? 'El dinero entra directo en la caja del trabajador, en la moneda que elijas.'
+          : 'Recoges dinero de la caja del trabajador: así haces el cierre con él, manualmente. No puedes desasignar más de lo que tiene en esa moneda.'}
       </p>
       {!online && <p className="hint">Ahora mismo no hay conexión.</p>}
       {trabajadores.length === 0 ? (
         <p className="hint">
-          Todavía no hay trabajadores en tu fondo. Cuando añadas uno, podrás asignarle dinero desde
-          aquí.
+          Todavía no hay trabajadores en tu fondo. Cuando añadas uno, podrás{' '}
+          {esAsignar ? 'asignarle' : 'desasignarle'} dinero desde aquí.
         </p>
       ) : (
-        <form className="login-form" onSubmit={onAssign} noValidate>
+        <form className="login-form" onSubmit={handleSubmit} noValidate>
           <div className="field">
-            <label htmlFor="assign-trabajador">Trabajador</label>
+            <label htmlFor={`${idBase}-trabajador`}>Trabajador</label>
             <select
-              id="assign-trabajador"
-              value={assignTrabajador}
-              onChange={(event) => setAssignTrabajador(event.target.value)}
+              id={`${idBase}-trabajador`}
+              value={trabajadorId}
+              onChange={(event) => setTrabajadorId(event.target.value)}
             >
               {trabajadores.map((trabajador) => (
                 <option key={trabajador.id} value={trabajador.id}>
@@ -495,12 +406,13 @@ function AsignarDineroSection({
               ))}
             </select>
           </div>
+          <div className="field-row">
           <div className="field">
-            <label htmlFor="assign-moneda">Moneda</label>
+            <label htmlFor={`${idBase}-moneda`}>Moneda</label>
             <select
-              id="assign-moneda"
-              value={assignMoneda}
-              onChange={(event) => setAssignMoneda(event.target.value)}
+              id={`${idBase}-moneda`}
+              value={monedaId}
+              onChange={(event) => setMonedaId(event.target.value)}
             >
               {monedas.map((moneda) => (
                 <option key={moneda.id} value={moneda.id}>
@@ -511,44 +423,53 @@ function AsignarDineroSection({
             </select>
           </div>
           <div className="field">
-            <label htmlFor="assign-monto">Monto</label>
+            <label htmlFor={`${idBase}-monto`}>Monto</label>
             <input
-              id="assign-monto"
+              id={`${idBase}-monto`}
               type="text"
               inputMode="decimal"
               autoComplete="off"
               placeholder="0.00"
-              value={assignMonto}
-              onChange={(event) => setAssignMonto(event.target.value)}
+              value={monto}
+              onChange={(event) => setMonto(event.target.value)}
             />
+          </div>
           </div>
           <div className="field">
-            <label htmlFor="assign-nota">Nota (opcional)</label>
+            <label htmlFor={`${idBase}-nota`}>Nota (opcional)</label>
             <input
-              id="assign-nota"
+              id={`${idBase}-nota`}
               type="text"
               autoComplete="off"
-              placeholder="Ej. Para el fondo de esta semana"
-              value={assignNota}
-              onChange={(event) => setAssignNota(event.target.value)}
+              placeholder={
+                esAsignar ? 'Ej. Para el fondo de esta semana' : 'Ej. Cierre de la semana'
+              }
+              value={nota}
+              onChange={(event) => setNota(event.target.value)}
             />
           </div>
-          {assignError && (
+          {error && (
             <p className="form-error" role="alert">
-              {assignError}
+              {error}
             </p>
           )}
-          {assignSuccess && (
+          {success && (
             <p className="form-success" role="status">
-              {assignSuccess}
+              {success}
             </p>
           )}
           <button
             className="btn"
             type="submit"
-            disabled={assignWorking || !assignTrabajador || !assignMoneda}
+            disabled={working || !trabajadorId || !monedaId}
           >
-            {assignWorking ? 'Asignando…' : 'Asignar'}
+            {working
+              ? esAsignar
+                ? 'Asignando…'
+                : 'Desasignando…'
+              : esAsignar
+                ? 'Asignar'
+                : 'Desasignar'}
           </button>
         </form>
       )}
