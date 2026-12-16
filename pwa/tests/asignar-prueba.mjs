@@ -99,7 +99,7 @@ if (MODO === 'crear') {
   const cajaBtn = page.getByText(/Caja y tasas/i).first();
   if (await cajaBtn.count()) { await cajaBtn.click(); await page.waitForTimeout(4000); }
   texto = await page.locator('body').innerText();
-  await page.waitForFunction(() => document.body.innerText.includes('Asignar dinero a un trabajador'), null, { timeout: 20000 }).catch(() => {}); console.log('UI caja:', texto.slice(0, 1500).replace(/\n+/g, ' | '));
+  await page.waitForFunction(() => document.body.innerText.includes('Asignar dinero a un trabajador'), null, { timeout: 20000 }).catch(() => {}); texto = await page.locator('body').innerText(); console.log('UI caja:', texto.slice(0, 1500).replace(/\n+/g, ' | '));
   assert(/Asignar dinero a un trabajador/.test(texto), 'seccion Asignar dinero a un trabajador visible');
   assert(!/Solicitar fondo/.test(texto), 'sin Solicitar fondo visible');
   assert(!/Frank/.test(texto), 'sin nombre prohibido en la pantalla');
