@@ -25,6 +25,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Diagnostico del bundle publicado
+        run: |
+          python3 - <<'PY'
+          import re, urllib.request
+          src = urllib.request.urlopen('https://franksama04.github.io/fondo-app/assets/app.js?rev=v9').read().decode('utf-8', 'replace')
+          print('bundle bytes', len(src))
+          for m in re.finditer(r'(?<![A-Za-z0-9_$])JS(?![A-Za-z0-9_$])', src):
+              print('JS en', m.start(), repr(src[max(0,m.start()-160):m.start()+160]))
+          PY
+          grep -rn --include='*.js' --include='*.jsx' -w 'JS' pwa/src || true
       - name: Instalar Playwright
         run: |
           cd pwa && npm install --no-save playwright && npx playwright install --with-deps chromium
