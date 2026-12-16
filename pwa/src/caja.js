@@ -87,3 +87,47 @@ export async function definirTasa({ monedaId, compra, venta }) {
   });
   if (error) throw new Error(rpcMessage(error, 'No se pudo cambiar la tasa.'));
 }
+
+
+export async function cargarTrabajadoresCaja() {
+  if (!supabase) return [];
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError || !userData?.user) throw new Error('No se pudo cargar la lista de trabajadores.');
+  const { data: perfil, error: perfilError } = await supabase
+    .from('perfiles')
+    .select('org_id')
+    .eq('id', userData.user.id)
+    .single();
+  if (perfilError || !perfil?.org_id) throw new Error('No se pudo cargar la lista de trabajadores.');
+  const { data, error } = await supabase
+    .from('perfiles')
+    .select('id, nombre, estado')
+    .eq('org_id', perfil.org_id)
+    .eq('rol', 'trabajador')
+    .order('nombre', { ascending: true });
+  if (error) throw new Error('No se pudo cargar la lista de trabajadores.');
+  return data || [];
+}
+
+export async function asignarDineroTrabajador({ trabajadorId, monedaId, montoCents, nota }) {
+  if (!supabase || !navigator.onLine) {
+    throw new Error('Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.');
+  }
+  const { error } = await supabase.rpc('asignar_fondo', {
+    p_id: crypto.randomUUID(),
+    p_trabajador_id: trabajadorId,
+    p_moneda_id: monedaId,
+    p_monto: montoCents,
+    p_nota: nota?.trim() || null,
+  });
+  if (error) {
+    const message = String(error.message || '');
+    if (message.includes('SALDO_CENTRAL_INSUFICIENTE')) {
+      throw new Error('No hay suficiente dinero en la caja central para asignar ese monto. Revisa el monto o pon más dinero en la caja central.');
+    }
+    if (message.includes('TRABAJADOR')) {
+      throw new Error('Ese trabajador no pertenece a tu fondo. Elige otro trabajador.');
+    }
+    throw new Error(rpcMessage(error, 'No se pudo asignar el dinero.'));
+  }
+}
