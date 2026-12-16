@@ -49,12 +49,12 @@ jobs:
           mkdir docs
           cp -r pwa/dist/. docs/
           test -f docs/index.html
-          grep -q "fondo-shell-v10" docs/sw.js && echo "Service worker v9 OK"
+          grep -q "fondo-shell-v11" docs/sw.js && echo "Service worker v11 OK"
 
       - name: Subir docs/ a main
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add docs/
-          git commit -m "Publicar PWA: asignar dinero a un trabajador (service worker v9)" || echo "Nothing to commit"
+          git commit -m "Publicar PWA: asignar dinero a un trabajador (service worker v11)" || echo "Nothing to commit"
           git push origin main
