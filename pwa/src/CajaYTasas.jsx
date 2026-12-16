@@ -90,13 +90,13 @@ export default function CajaYTasas({ onBack }) {
   useEffect(() => {
     function handleStatus() {
       setSavedAt(getOfflineStatus().savedAt);
-      if (navigator.onLine) reload();
+      // No recargar aquí: guardar en caché emite este evento y se crearía un bucle.
     }
     window.addEventListener(OFFLINE_STATUS_EVENT, handleStatus);
-    window.addEventListener('online', handleStatus);
+    function handleOnline() { setSavedAt(getOfflineStatus().savedAt); reload(); } window.addEventListener('online', handleOnline);
     return () => {
       window.removeEventListener(OFFLINE_STATUS_EVENT, handleStatus);
-      window.removeEventListener('online', handleStatus);
+      window.removeEventListener('online', handleOnline);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
