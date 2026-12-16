@@ -1,4 +1,4 @@
-const CACHE = 'fondo-shell-v8';
+const CACHE = 'fondo-shell-v9';
 const BASE = '/fondo-app/';
 const SHELL = [
   BASE,
@@ -32,7 +32,7 @@ self.addEventListener('activate', (event) => {
 function isShellAsset(url) {
   if (url.origin !== self.location.origin) return false;
   if (!url.pathname.startsWith(BASE)) return false;
-  return /\.(?:js|css|html|webmanifest|svg|png|ico|woff2?)$/.test(url.pathname);
+  return /\.(?:js|css|html|webmanifest|svg|png|ico|woff2?)$/.test(url.pathname) || url.pathname === BASE;
 }
 
 self.addEventListener('fetch', (event) => {
@@ -42,9 +42,18 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
+  // Nunca cachear respuestas de Supabase u orígenes externos.
+  if (url.origin !== self.location.origin) return;
+
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() => caches.match(`${BASE}index.html`))
+      fetch(request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(`${BASE}index.html`, copy)).catch(() => {});
+          return response;
+        })
+        .catch(() => caches.match(`${BASE}index.html`).then((cached) => cached || caches.match(BASE)))
     );
     return;
   }
@@ -53,15 +62,22 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     caches.match(request).then((cached) => {
-      if (cached) return cached;
+      const network = fetch(request)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => cached);
 
-      return fetch(request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
+      // Cache-first para shell, pero actualiza en segundo plano.
+      if (cached) {
+        event.waitUntil(network.catch(() => null));
+        return cached;
+      }
+      return network;
     })
   );
 });
