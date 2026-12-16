@@ -87,11 +87,11 @@ if (MODO === 'crear') {
   let texto = await page.locator('body').innerText();
   console.log('UI inicial:', texto.slice(0, 800).replace(/\n+/g, ' | '));
   if (!texto.trim()) { console.log('HTML en blanco:', (await page.content()).slice(0, 800).replace(/\s+/g, ' ')); }
-  const emailInput = page.locator('input[type="email"]').first();
+  const emailInput = page.locator('input:not([type="password"])').first();
   if (await emailInput.count() && await emailInput.isVisible().catch(() => false)) {
     await emailInput.fill(EMAIL);
     await page.locator('input[type="password"]').first().fill(PASS);
-    await page.getByRole('button', { name: /entrar|iniciar|acceder|ingresar/i }).first().click();
+    await page.getByRole('button', { name: 'Entrar como jefe' }).first().click();
     await page.waitForTimeout(5000);
     texto = await page.locator('body').innerText();
     console.log('UI tras entrar:', texto.slice(0, 800).replace(/\n+/g, ' | '));
