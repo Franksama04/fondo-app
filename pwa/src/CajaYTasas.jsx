@@ -339,7 +339,25 @@ export default function CajaYTasas({ onBack }) {
             </form>
           </section>
 
-          <section className="real-block" aria-labelledby="caja-tasas-title">
+          <AsignarDineroSection
+        trabajadores={trabajadores}
+        monedas={monedas}
+        online={online}
+        assignTrabajador={assignTrabajador}
+        setAssignTrabajador={setAssignTrabajador}
+        assignMoneda={assignMoneda}
+        setAssignMoneda={setAssignMoneda}
+        assignMonto={assignMonto}
+        setAssignMonto={setAssignMonto}
+        assignNota={assignNota}
+        setAssignNota={setAssignNota}
+        assignError={assignError}
+        assignSuccess={assignSuccess}
+        assignWorking={assignWorking}
+        onAssign={handleAssign}
+      />
+
+      <section className="real-block" aria-labelledby="caja-tasas-title">
             <h2 id="caja-tasas-title">Cambiar tasa</h2>
             <p className="hint">
               La tasa nueva cierra la anterior. La moneda base (CUP) no lleva tasa.
@@ -420,6 +438,119 @@ export default function CajaYTasas({ onBack }) {
             </form>
           </section>
         </>
+      )}
+    </section>
+  );
+}
+
+
+function AsignarDineroSection({
+  trabajadores,
+  monedas,
+  online,
+  assignTrabajador,
+  setAssignTrabajador,
+  assignMoneda,
+  setAssignMoneda,
+  assignMonto,
+  setAssignMonto,
+  assignNota,
+  setAssignNota,
+  assignError,
+  assignSuccess,
+  assignWorking,
+  onAssign,
+}) {
+  return (
+    <section className="real-block" aria-labelledby="asignar-dinero">
+      <h2 id="asignar-dinero">Asignar dinero a un trabajador</h2>
+      <p className="hint">
+        Pasa dinero de la caja central al fondo de un trabajador de tu equipo. El saldo de la caja
+        baja y el del trabajador sube en la misma moneda.
+      </p>
+      <p className="hint">
+        Como al poner o sacar dinero de la caja, esta acción se confirma con conexión en el
+        momento. Si ahora no hay conexión, puedes intentarlo cuando vuelva; el resto de la app
+        sigue disponible con los datos guardados.
+      </p>
+      {!online && <p className="hint">Ahora mismo no hay conexión.</p>}
+      {trabajadores.length === 0 ? (
+        <p className="hint">
+          Todavía no hay trabajadores en tu fondo. Cuando añadas uno, podrás asignarle dinero desde
+          aquí.
+        </p>
+      ) : (
+        <form className="login-form" onSubmit={onAssign} noValidate>
+          <div className="field">
+            <label htmlFor="assign-trabajador">Trabajador</label>
+            <select
+              id="assign-trabajador"
+              value={assignTrabajador}
+              onChange={(event) => setAssignTrabajador(event.target.value)}
+            >
+              {trabajadores.map((trabajador) => (
+                <option key={trabajador.id} value={trabajador.id}>
+                  {trabajador.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="assign-moneda">Moneda</label>
+            <select
+              id="assign-moneda"
+              value={assignMoneda}
+              onChange={(event) => setAssignMoneda(event.target.value)}
+            >
+              {monedas.map((moneda) => (
+                <option key={moneda.id} value={moneda.id}>
+                  {moneda.codigo}
+                  {moneda.nombre ? ' — ' + moneda.nombre : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="assign-monto">Monto</label>
+            <input
+              id="assign-monto"
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0.00"
+              value={assignMonto}
+              onChange={(event) => setAssignMonto(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="assign-nota">Nota (opcional)</label>
+            <input
+              id="assign-nota"
+              type="text"
+              autoComplete="off"
+              placeholder="Ej. Para el fondo de esta semana"
+              value={assignNota}
+              onChange={(event) => setAssignNota(event.target.value)}
+            />
+          </div>
+          {assignError && (
+            <p className="form-error" role="alert">
+              {assignError}
+            </p>
+          )}
+          {assignSuccess && (
+            <p className="form-success" role="status">
+              {assignSuccess}
+            </p>
+          )}
+          <button
+            className="btn"
+            type="submit"
+            disabled={assignWorking || !assignTrabajador || !assignMoneda}
+          >
+            {assignWorking ? 'Asignando…' : 'Asignar'}
+          </button>
+        </form>
       )}
     </section>
   );
