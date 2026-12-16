@@ -1,0 +1,39 @@
+name: "Probar asignar dinero (temporal, datos falsos)"
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "crear o probar"
+        required: true
+        default: "crear"
+      jefe_email:
+        description: "Correo del jefe falso"
+        required: true
+      jefe_pass:
+        description: "Clave del jefe falso"
+        required: true
+      codigo:
+        description: "Codigo de activacion del fondo falso (solo probar)"
+        required: false
+        default: ""
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Instalar Playwright
+        run: |
+          cd pwa && npm install --no-save playwright && npx playwright install --with-deps chromium
+      - name: Ejecutar prueba con datos falsos
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          MODO: ${{ inputs.modo }}
+          JEFE_EMAIL: ${{ inputs.jefe_email }}
+          JEFE_PASS: ${{ inputs.jefe_pass }}
+          CODIGO: ${{ inputs.codigo }}
+        run: cd pwa && node tests/asignar-prueba.mjs
