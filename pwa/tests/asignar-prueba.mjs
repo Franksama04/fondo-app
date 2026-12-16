@@ -24,9 +24,12 @@ async function signin(email, password) {
 async function saldos(token, orgId, monedaId, trabajadorId) {
   const c = await req('/rest/v1/cuentas?select=*&org_id=eq.' + orgId + '&moneda_id=eq.' + monedaId, { token });
   assert(Array.isArray(c.data), 'cuentas legibles');
+  const mov = await req('/rest/v1/movimientos?select=cuenta_id,monto&org_id=eq.' + orgId + '&moneda_id=eq.' + monedaId, { token });
+  assert(Array.isArray(mov.data), 'movimientos legibles: ' + JSON.stringify(mov.data).slice(0, 200));
+  const suma = (cuenta) => cuenta ? mov.data.filter(m => m.cuenta_id === cuenta.id).reduce((s, m) => s + Number(m.monto), 0) : null;
   const central = c.data.find(x => x.tipo === 'central');
   const trab = c.data.find(x => x.trabajador_id === trabajadorId);
-  return { central: central ? Number(central.saldo) : null, trabajador: trab ? Number(trab.saldo) : null, cuentas: c.data.map(x => ({ tipo: x.tipo, trabajador: !!x.trabajador_id, saldo: x.saldo })) };
+  return { central: suma(central), trabajador: suma(trab), movimientos: mov.data.length };
 }
 if (MODO === 'crear') {
   const s = await signup(EMAIL, PASS);
