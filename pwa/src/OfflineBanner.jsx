@@ -54,4 +54,3 @@ export default function OfflineBanner({ showWhenOnline = false }) {
     </div>
   );
 }
-JS
