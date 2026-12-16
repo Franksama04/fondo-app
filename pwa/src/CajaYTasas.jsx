@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fetchActiveRates, fetchBalances, fetchMonedas } from './realData.js';
-import { definirTasa, parseMoneyToCents, registrarAporte, registrarRetiro } from './caja.js';
+import { asignarDineroTrabajador, cargarTrabajadoresCaja, definirTasa, parseMoneyToCents, registrarAporte, registrarRetiro } from './caja.js';
 import { getOfflineStatus, OFFLINE_STATUS_EVENT, formatSavedAt, isNetworkError } from './offlineCache.js';
 import { useOnlineStatus } from './useOnline.js';
 
@@ -42,21 +42,36 @@ export default function CajaYTasas({ onBack }) {
   const [rateSuccess, setRateSuccess] = useState('');
   const [rateWorking, setRateWorking] = useState(false);
 
+  const [trabajadores, setTrabajadores] = useState([]);
+  const [assignTrabajador, setAssignTrabajador] = useState('');
+  const [assignMoneda, setAssignMoneda] = useState('');
+  const [assignMonto, setAssignMonto] = useState('');
+  const [assignNota, setAssignNota] = useState('');
+  const [assignError, setAssignError] = useState('');
+  const [assignSuccess, setAssignSuccess] = useState('');
+  const [assignWorking, setAssignWorking] = useState(false);
+
   async function reload() {
     setLoading(true);
     setLoadError('');
     try {
-      const [loadedMonedas, loadedBalances, loadedRates] = await Promise.all([
+      const [loadedMonedas, loadedBalances, loadedRates, loadedTrabajadores] = await Promise.all([
         fetchMonedas(),
         fetchBalances(),
         fetchActiveRates(),
+        cargarTrabajadoresCaja(),
       ]);
       setMonedas(loadedMonedas);
       setBalances(loadedBalances);
       setRates(loadedRates);
+      setTrabajadores(loadedTrabajadores);
+      if (loadedTrabajadores.length > 0) {
+        setAssignTrabajador((current) => current || loadedTrabajadores[0].id);
+      }
       setSavedAt(getOfflineStatus().savedAt);
       if (loadedMonedas.length > 0) {
         setMoveMoneda((current) => current || loadedMonedas[0].id);
+        setAssignMoneda((current) => current || loadedMonedas[0].id);
         const noBase = loadedMonedas.filter((m) => !m.es_base);
         setRateMoneda((current) => current || noBase[0]?.id || '');
       }
@@ -119,6 +134,50 @@ export default function CajaYTasas({ onBack }) {
       setMoveError(isNetworkError(error) ? 'Esta acción necesita conexión a internet. El resto de la app sigue disponible con los datos guardados.' : (error.message || 'No se pudo mover el dinero.'));
     } finally {
       setMoveWorking(false);
+    }
+  }
+
+  async function handleAssign(event) {
+    event.preventDefault();
+    setAssignError('');
+    setAssignSuccess('');
+    if (!navigator.onLine) {
+      setAssignError('Para asignar dinero hace falta conexión en el momento. Cuando vuelva, inténtalo de nuevo; el resto de la app sigue disponible con los datos guardados.');
+      return;
+    }
+    if (!assignTrabajador) {
+      setAssignError('Elige un trabajador.');
+      return;
+    }
+    if (!assignMoneda) {
+      setAssignError('Elige una moneda.');
+      return;
+    }
+    const cents = parseMoneyToCents(assignMonto);
+    if (cents === null || cents <= 0) {
+      setAssignError('Escribe un monto mayor que cero, por ejemplo 100 o 100.50.');
+      return;
+    }
+    const trabajador = trabajadores.find((item) => item.id === assignTrabajador);
+    const moneda = monedas.find((item) => item.id === assignMoneda);
+    setAssignWorking(true);
+    try {
+      await asignarDineroTrabajador({
+        trabajadorId: assignTrabajador,
+        monedaId: assignMoneda,
+        montoCents: cents,
+        nota: assignNota,
+      });
+      setAssignMonto('');
+      setAssignNota('');
+      await reload();
+      setAssignSuccess(
+        'Listo: asignaste ' + formatCents(cents) + ' ' + (moneda?.codigo || '') + ' a ' + (trabajador?.nombre || 'el trabajador') + '. Los saldos ya están actualizados.',
+      );
+    } catch (error) {
+      setAssignError(error.message || 'No se pudo asignar el dinero.');
+    } finally {
+      setAssignWorking(false);
     }
   }
 
