@@ -1,4 +1,4 @@
-const CACHE = 'fondo-shell-v13';
+const CACHE = 'fondo-shell-v14';
 const BASE = '/fondo-app/';
 const SHELL = [
   BASE,
@@ -46,14 +46,30 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
+    // Arranque instantáneo con y sin conexión: se sirve la shell
+    // guardada al momento y se actualiza en segundo plano. Una versión
+    // nueva entra con el service worker nuevo (caché versionada) y se
+    // ve al reabrir la app.
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(`${BASE}index.html`, copy)).catch(() => {});
-          return response;
-        })
-        .catch(() => caches.match(`${BASE}index.html`).then((cached) => cached || caches.match(BASE)))
+      caches.match(`${BASE}index.html`).then((cached) => {
+        const network = fetch(request)
+          .then((response) => {
+            if (response && response.ok) {
+              const copy = response.clone();
+              caches
+                .open(CACHE)
+                .then((cache) => cache.put(`${BASE}index.html`, copy))
+                .catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => cached || caches.match(BASE));
+        if (cached) {
+          event.waitUntil(network.catch(() => null));
+          return cached;
+        }
+        return network;
+      })
     );
     return;
   }
