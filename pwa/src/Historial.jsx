@@ -100,7 +100,7 @@ function DetalleHistorial({ fila, onCerrar }) {
   if (fila.telefono) filas.push(['Teléfono', fila.telefono]);
   if (fila.direccion) filas.push(['Dirección', fila.direccion]);
   if (fila.codigo) filas.push(['Código de orden', fila.codigo]);
-  if (fila.nota) filas.push(['Nota', fila.nota]);
+  if (fila.nota) filas.push(['Nota', fila.nota]); if (fila.resumen) filas.push(['Resumen de entrega', fila.resumen]);
   if (fila.motivo) filas.push([fila.estado === 'fallida' ? 'Motivo' : 'Motivo de cancelación', fila.motivo]);
 
   const resumen = fila.estado === 'completada'

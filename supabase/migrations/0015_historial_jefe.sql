@@ -63,7 +63,7 @@ begin
       coalesce(o.motivo_fallo, o.motivo_cancelacion) as motivo,
       o.codigo as codigo,
       o.creada_en as creada_en,
-      o.operacion_id as operacion_id
+      o.operacion_id as operacion_id, (select e.nota from public.orden_eventos e where e.orden_id=o.id and e.estado='completada' order by e.creado_en desc limit 1) as resumen
     from public.ordenes o
     join public.monedas m on m.id = o.moneda_id
     left join public.perfiles pt on pt.id = o.trabajador_id
@@ -103,7 +103,7 @@ begin
       op.motivo_revision as motivo,
       null::text as codigo,
       op.creada_en as creada_en,
-      op.id as operacion_id
+      op.id as operacion_id, null::text as resumen
     from public.operaciones op
     join public.monedas m on m.id = op.moneda_id
     left join public.perfiles pt on pt.id = op.trabajador_id
