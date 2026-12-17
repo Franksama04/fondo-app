@@ -46,7 +46,7 @@ begin
     -- Órdenes confirmadas, fallidas y canceladas.
     select
       'orden:' || o.id::text as id,
-      coalesce(o.completada_en, o.cancelada_en, o.actualizada_en, o.creada_en) as fecha,
+      coalesce(o.completada_en, o.cancelada_en, o.actualizado_en, o.creada_en) as fecha,
       o.tipo as tipo,
       o.estado as estado,
       o.beneficiario_nombre as cliente,
