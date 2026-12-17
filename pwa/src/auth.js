@@ -1,6 +1,7 @@
 import { supabase } from './supabase.js';
 import { cachedReadData, isNetworkError } from './offlineCache.js';
 import { loadActiveSession } from './session.js';
+import { normalizeCubanPhone } from './registros.js';
 
 export function phoneToEmail(phone) {
   return `t${phone}@fondo.local`;
@@ -165,6 +166,32 @@ export async function listActivationCodes(scope) {
   });
 }
 
+// Panel del administrador del sistema: TODOS los jefes registrados con
+// su teléfono, correo, fondo, código y estado activado/pendiente.
+// La RPC rechaza a quien no sea platform_admin.
+export async function listRegistrosJefe(scope) {
+  const session = loadActiveSession();
+  const resolvedScope = scope || (session?.userId ? { userId: session.userId, orgId: session.orgId || '' } : { userId: 'anon', orgId: 'none' });
+  return cachedReadData({
+    scope: resolvedScope,
+    resource: 'registrosJefe',
+    timeoutMs: 12000,
+    fetcher: async () => {
+      if (!supabase) {
+        const err = new Error('Sin conexión a Supabase.');
+        err.isOfflineCache = true;
+        throw err;
+      }
+      const { data, error } = await supabase.rpc('listar_registros_jefe');
+      if (error) {
+        if (isNetworkError(error)) throw error;
+        throw new Error(rpcError(error, 'No se pudieron leer los registros de jefes.'));
+      }
+      return Array.isArray(data) ? data : [];
+    },
+  });
+}
+
 export async function redeemActivationCode(code) {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
 
@@ -182,16 +209,17 @@ export async function redeemActivationCode(code) {
 // su organización/fondo con monedas CUP/USD/EUR.
 // El código de activación se genera en el servidor y NO se devuelve aquí:
 // solo el administrador del sistema lo ve. El jefe queda en modo lectura hasta activarlo.
-export async function signUpBoss({ name, email, password }) {
+export async function signUpBoss({ name, phone, email, password }) {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
 
   const cleanEmail = String(email || '').trim();
   const cleanName = String(name || '').trim();
+  const cleanPhone = normalizeCubanPhone(phone);
 
   const { data, error } = await supabase.auth.signUp({
     email: cleanEmail,
     password,
-    options: { data: { nombre: cleanName } },
+    options: { data: { nombre: cleanName, telefono: cleanPhone } },
   });
 
   if (error) {
@@ -223,7 +251,7 @@ export async function signUpBoss({ name, email, password }) {
     ) {
       // Ya existe: entra y, si su fondo quedó sin crear en un intento
       // anterior, signInBoss lo crea ahora (recuperación, idempotente).
-      return signInBoss(cleanEmail, password, cleanName);
+      return signInBoss(cleanEmail, password, cleanName, cleanPhone);
     }
 
     throw new Error(
@@ -239,6 +267,7 @@ export async function signUpBoss({ name, email, password }) {
   // Idempotente: si el perfil ya existe, devuelve el fondo existente.
   const { data: orgData, error: orgError } = await supabase.rpc('registrar_jefe', {
     p_nombre: cleanName,
+    p_telefono: cleanPhone || null,
   });
 
   if (orgError) {
@@ -261,7 +290,7 @@ export async function signUpBoss({ name, email, password }) {
   return { ...session, orgCreated: true, orgData: orgData || null };
 }
 
-export async function signInBoss(email, password, nombreRegistro = '') {
+export async function signInBoss(email, password, nombreRegistro = '', telefonoRegistro = '') {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
 
   const { data, error } = await supabase.auth.signInWithPassword({
@@ -288,8 +317,12 @@ export async function signInBoss(email, password, nombreRegistro = '') {
       String(nombreRegistro || '').trim() ||
       String(data?.user?.user_metadata?.nombre || '').trim() ||
       email.trim().split('@')[0];
+    const telefono =
+      normalizeCubanPhone(telefonoRegistro) ||
+      normalizeCubanPhone(data?.user?.user_metadata?.telefono);
     const { error: orgError } = await supabase.rpc('registrar_jefe', {
       p_nombre: nombre,
+      p_telefono: telefono || null,
     });
     if (orgError) {
       await supabase.auth.signOut();

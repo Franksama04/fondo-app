@@ -166,7 +166,7 @@ function Welcome({
         )}
         {isReal && isBoss && isSuperAdmin && (
           <button className="btn" type="button" onClick={onOpenSuperAdmin}>
-            Panel de super admin: códigos pendientes
+            Panel de super admin: registros y códigos
           </button>
         )}
         <button className="btn btn-secondary" type="button" onClick={onLogout}>

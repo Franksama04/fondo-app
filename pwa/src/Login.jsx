@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Activate from './Activate.jsx';
 import { signInBoss, signInWorker, signUpBoss } from './auth.js';
 import { hasSupabase, SUPABASE_OFFLINE_MESSAGE } from './supabase.js';
+import { normalizeCubanPhone } from './registros.js';
 
 const PHONE_PATTERN = /^\d{8}$/;
 const PIN_PATTERN = /^\d{4}$/;
@@ -25,9 +26,10 @@ function validateBoss(email, password) {
   return '';
 }
 
-function validateBossSignup(name, email, password, passwordConfirm) {
+function validateBossSignup(name, phone, email, password, passwordConfirm) {
   if (!name.trim()) return 'Ingresa tu nombre.';
   if (name.trim().length < 2) return 'Ingresa tu nombre completo.';
+  if (!normalizeCubanPhone(phone)) return 'Ingresa tu teléfono móvil: 8 dígitos, empezando por 5.';
   const bossError = validateBoss(email, password);
   if (bossError) return bossError;
   if (password.length < 8) return 'La contraseña debe tener al menos 8 caracteres.';
@@ -53,6 +55,7 @@ export default function Login({ onLogin }) {
   const [bossForm, setBossForm] = useState('entrar');
   const [workerForm, setWorkerForm] = useState('entrar');
   const [name, setName] = useState('');
+  const [bossPhone, setBossPhone] = useState('');
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [email, setEmail] = useState('');
@@ -107,7 +110,7 @@ export default function Login({ onLogin }) {
   async function handleBossSignup(event) {
     event.preventDefault();
 
-    const message = validateBossSignup(name, email, password, passwordConfirm);
+    const message = validateBossSignup(name, bossPhone, email, password, passwordConfirm);
     if (message) {
       setError(message);
       return;
@@ -119,7 +122,7 @@ export default function Login({ onLogin }) {
     setWorking(true);
 
     try {
-      const session = await signUpBoss({ name, email, password });
+      const session = await signUpBoss({ name, phone: bossPhone, email, password });
       setPassword('');
       setPasswordConfirm('');
       setInfo(
@@ -285,6 +288,24 @@ export default function Login({ onLogin }) {
                     setError('');
                   }}
                 />
+              </div>
+
+              <div className="field">
+                <label htmlFor="boss-signup-phone">Teléfono</label>
+                <input
+                  id="boss-signup-phone"
+                  name="boss-signup-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="+53 5XXX XXXX"
+                  value={bossPhone}
+                  onChange={(event) => {
+                    setBossPhone(event.target.value);
+                    setError('');
+                  }}
+                />
+                <small>Tu móvil, para contactarte con tu código de activación.</small>
               </div>
 
               <div className="field">

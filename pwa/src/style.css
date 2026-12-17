@@ -1197,3 +1197,79 @@ button, input, select, textarea, summary, a { -webkit-tap-highlight-color: trans
   .order-type-tab { min-height: 60px; padding: 8px 4px; }
   .order-type-tab small { font-size: 0.68rem; }
 }
+
+/* Panel del administrador: registros y códigos de activación */
+.registro-section-title {
+  margin: 20px 0 8px;
+  color: #14532d;
+  font-size: 1rem;
+}
+.registro-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.registro-card {
+  display: grid;
+  gap: 4px;
+  padding: 14px;
+  background: #f7fcf8;
+  border: 1px solid #bbf7d0;
+  border-radius: 14px;
+}
+.registro-pendiente {
+  border-left: 6px solid #d97706;
+}
+.registro-activado {
+  border-left: 6px solid #15803d;
+}
+.registro-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.registro-nombre {
+  font-size: 1.05rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.registro-badge {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.badge-pendiente {
+  background: #fef3c7;
+  color: #92400e;
+}
+.badge-activado {
+  background: #dcfce7;
+  color: #166534;
+}
+.registro-meta {
+  margin: 0;
+  color: #4b5563;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.registro-codigo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+.registro-codigo {
+  color: #14532d;
+  font-size: 1.6rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  font-variant-numeric: tabular-nums;
+}
