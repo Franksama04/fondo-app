@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test src/offlineCache.test.mjs"
+    "test": "node --test src/offlineCache.test.mjs src/ordenes.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
