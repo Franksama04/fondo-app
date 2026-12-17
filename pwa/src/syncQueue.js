@@ -1,5 +1,9 @@
 export const SYNC_QUEUE_KEY = 'fondo.syncQueue.v1';
 
+// Avisa a la app de que entró un pendiente nuevo para que la
+// sincronización automática lo intente enviar sin esperar a un botón.
+export const SYNC_QUEUE_EVENT = 'fondo:sync-queue';
+
 export const SYNC_STATUS = Object.freeze({
   PENDING: 'pendiente',
   SYNCED: 'sincronizado',
@@ -113,23 +117,15 @@ export function enqueueSyncItem(type, data) {
   };
 
   const nextQueue = [...queue, item];
-  return saveSyncQueue(nextQueue) ? item : null;
-}
-
-export function enqueueOperation(operation) {
+  if (!saveSyncQueue(nextQueue)) return null;
   try {
-    return enqueueSyncItem('operacion', operation);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(SYNC_QUEUE_EVENT));
+    }
   } catch {
-    return null;
+    // Sin evento, la app igual sincroniza al abrir y al volver la red.
   }
-}
-
-export function enqueueOrder(order) {
-  try {
-    return enqueueSyncItem('orden', order);
-  } catch {
-    return null;
-  }
+  return item;
 }
 
 export function countPendingItems(queue = loadSyncQueue()) {

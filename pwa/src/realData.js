@@ -45,26 +45,6 @@ export async function fetchBalances(scope) {
   });
 }
 
-export async function fetchActiveRates(scope) {
-  const resolvedScope = getScope(scope);
-  return cachedReadData({
-    scope: resolvedScope,
-    resource: 'rates',
-    timeoutMs: READ_TIMEOUT_MS,
-    fetcher: async () => {
-      requireSupabase();
-      const { data, error } = await supabase
-        .from('tasas_cambio')
-        .select('id, moneda_id, tasa_compra, tasa_venta, monedas(codigo, nombre)')
-        .is('vigente_hasta', null)
-        .order('moneda_id', { ascending: true });
-
-      if (error) throwIfReal(error, 'No se pudo leer la tasa vigente.');
-      return Array.isArray(data) ? data : [];
-    },
-  });
-}
-
 export async function fetchMonedas(scope) {
   const resolvedScope = getScope(scope);
   return cachedReadData({
@@ -97,7 +77,7 @@ export async function fetchWorkerOrders(userId, scope) {
       let query = supabase
         .from('ordenes')
         .select(
-          'id, codigo, beneficiario_nombre, beneficiario_telefono, monto, estado, creada_en, moneda_id, monedas(codigo)',
+          'id, codigo, beneficiario_nombre, beneficiario_telefono, monto, tipo, tasa, equivalente_cup, estado, creada_en, moneda_id, monedas(codigo)',
         )
         .order('creada_en', { ascending: false })
         .limit(20);

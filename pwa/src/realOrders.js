@@ -4,15 +4,18 @@ import { isOnline } from './useOnline.js';
 import { cachedReadData, isNetworkError as isCacheNetworkError } from './offlineCache.js';
 import { loadActiveSession } from './session.js';
 
-// Órdenes REALES (Supabase, migración 0006). Firmas leídas de
-// supabase/migrations/0006_rpc_ordenes.sql, sin inventar parámetros:
+// Órdenes REALES (Supabase, migraciones 0006/0012/0013). Firmas
+// leídas de las migraciones del repo, sin inventar parámetros:
 //
 // - crear_orden(p_id, p_trabajador_id, p_beneficiario_nombre,
 //   p_beneficiario_telefono, p_beneficiario_direccion, p_moneda_id,
-//   p_monto, p_nota, p_ocurrio_en, p_device_id)
-//   Solo jefe. Devuelve codigo ORD-YYMMDD-NNNN y estado pendiente.
-//   Idempotente por p_id: reenviar el mismo id devuelve la orden sin duplicar.
-//   No comprueba el fondo al crear; el fondo se comprueba al entregar.
+//   p_monto, p_nota, p_ocurrio_en, p_device_id, p_tipo, p_tasa)
+//   Solo jefe. Tipo 'compra', 'venta' o 'entrega' (0013): la tasa la
+//   escribe el jefe en la orden (obligatoria en compra/venta, null en
+//   entrega) y la base calcula el equivalente en CUP. Devuelve codigo
+//   ORD-YYMMDD-NNNN y estado pendiente. Idempotente por p_id: reenviar
+//   el mismo id devuelve la orden sin duplicar. No comprueba el fondo
+//   al crear; el fondo se comprueba al confirmar.
 // - confirmar_entrega_orden(p_id, p_orden_id, p_ocurrio_en, p_device_id)
 //   Solo el TRABAJADOR asignado (la RPC rechaza al jefe con
 //   SOLO_TRABAJADOR_ASIGNADO). p_id es el id NUEVO de la operación
@@ -88,7 +91,16 @@ function rpcMessage(error, fallback) {
     return 'No se pudo conectar. Revisa tu conexión a internet e inténtalo de nuevo.';
   }
   if (message.includes('SALDO_INSUFICIENTE')) {
-    return 'No hay fondo suficiente en la caja del trabajador para esta entrega. Pide fondo al jefe.';
+    return 'No hay fondo suficiente en la caja del trabajador para esta orden. Pide fondo al jefe.';
+  }
+  if (message.includes('TASA_INVALIDA')) {
+    return 'La tasa de la orden debe ser mayor que 0.';
+  }
+  if (message.includes('TIPO_INVALIDO')) {
+    return 'El tipo de orden debe ser compra, venta o entrega.';
+  }
+  if (message.includes('MONEDA_BASE_NO_OPERABLE')) {
+    return 'La compra y la venta van en una divisa (USD, EUR…), no en CUP. Para entregar pesos usa una orden de entrega.';
   }
   if (message.includes('SOLO_TRABAJADOR_ASIGNADO')) {
     return 'Solo el trabajador asignado a esta orden puede hacer esto.';
@@ -103,7 +115,7 @@ function rpcMessage(error, fallback) {
   if (message.includes('MONTO_INVALIDO')) return 'El monto debe ser mayor que 0.';
   if (message.includes('MONEDA_NO_EXISTE')) return 'Esa moneda no existe en tu fondo.';
   if (message.includes('BENEFICIARIO_INCOMPLETO')) {
-    return 'Faltan datos del beneficiario: nombre, teléfono y dirección.';
+    return 'Falta el nombre de quien recibe el dinero. El teléfono y la dirección son opcionales.';
   }
   if (message.includes('DATOS_INCOMPLETOS')) return 'Faltan datos para completar esto.';
   if (message.includes('NO_ACTIVADO')) {
@@ -143,7 +155,7 @@ export async function fetchRealOrders(session, scope) {
         .from('ordenes')
         .select(
           'id, codigo, trabajador_id, beneficiario_nombre, beneficiario_telefono, ' +
-            'beneficiario_direccion, moneda_id, monto, nota, estado, creada_en, ' +
+            'beneficiario_direccion, moneda_id, monto, tipo, tasa, equivalente_cup, nota, estado, creada_en, ' +
             'completada_en, motivo_fallo, motivo_cancelacion, operacion_id, conflicto, ' +
             'monedas(codigo)',
         )
@@ -213,6 +225,44 @@ export async function fetchSolicitudes(session, scope) {
 // el pendiente en Sincronización; nunca se envía a la RPC.
 // ---------------------------------------------------------------------------
 
+export const ORDER_TYPES = ['venta', 'compra', 'entrega'];
+
+export const ORDER_TYPE_LABELS = {
+  venta: 'Venta',
+  compra: 'Compra',
+  entrega: 'Entrega',
+};
+
+// Tasa escrita por el jefe: CUP por unidad, mayor que 0, hasta dos
+// decimales (ej. 960 o 960,50). Se parsea a centavos de CUP por unidad
+// para calcular el equivalente con enteros, sin flotantes.
+export function parseTasaToCents(input) {
+  const normalized = String(input ?? '')
+    .trim()
+    .replace(',', '.');
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
+  const [wholePart, fractionPart = ''] = normalized.split('.');
+  const cents = Number(wholePart) * 100 + Number(fractionPart.padEnd(2, '0'));
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+}
+
+// Equivalente en centavos de CUP: montoCentavos * tasa. Con la tasa en
+// centavos: round(montoCentavos * tasaCentavos / 100). Ejemplos exactos:
+// 100 USD (10000) a 960 -> 9.600.000 centavos = 96.000 CUP;
+// 80 USD (8000) a 940 -> 7.520.000 centavos = 75.200 CUP. La base hace
+// el cálculo autoritativo al crear la orden; esto es la vista previa y
+// el dato que viaja en el pendiente offline para mostrarlo.
+export function equivalenteCupCents(montoCents, tasaCents) {
+  if (!Number.isSafeInteger(montoCents) || !Number.isSafeInteger(tasaCents)) return null;
+  return Math.floor((montoCents * tasaCents + 50) / 100);
+}
+
+export function formatTasa(tasa) {
+  const value = typeof tasa === 'number' ? tasa : Number(tasa);
+  if (!Number.isFinite(value)) return '—';
+  return new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 }).format(value);
+}
+
 export function buildCreateOrderPayload({
   trabajadorId,
   monedaId,
@@ -222,8 +272,12 @@ export function buildCreateOrderPayload({
   direccion,
   nota,
   monedaCodigo,
+  tipo,
+  tasaCents,
 }) {
   const id = newUuid();
+  const tipoOrden = ORDER_TYPES.includes(tipo) ? tipo : 'entrega';
+  const conTasa = tipoOrden === 'compra' || tipoOrden === 'venta';
   return {
     id,
     trabajador_id: trabajadorId,
@@ -234,9 +288,16 @@ export function buildCreateOrderPayload({
     moneda_id: monedaId,
     moneda_codigo: monedaCodigo || '',
     monto: montoCents,
+    tipo: tipoOrden,
+    // La tasa viaja como número CUP por unidad (960 o 960.5); la base la
+    // guarda en numeric. En entrega va null: no se pide ni se guarda.
+    tasa: conTasa && tasaCents ? tasaCents / 100 : null,
+    equivalente_cup: conTasa && tasaCents ? equivalenteCupCents(montoCents, tasaCents) : null,
     nota: String(nota || '').trim() || null,
     ocurrio_en: new Date().toISOString(),
-    etiqueta: `${String(beneficiario || '').trim()} · ${formatOrderMoney(montoCents, monedaCodigo || '')}`,
+    etiqueta:
+      `${ORDER_TYPE_LABELS[tipoOrden]} · ${String(beneficiario || '').trim()} · ` +
+      formatOrderMoney(montoCents, monedaCodigo || ''),
   };
 }
 
@@ -308,6 +369,9 @@ export async function sendCreateOrderRpc(payload) {
     p_monto: payload.monto,
     p_nota: payload.nota,
     p_ocurrio_en: payload.ocurrio_en,
+    // Órdenes viejas encoladas sin tipo: la base las crea como entrega.
+    p_tipo: payload.tipo || 'entrega',
+    p_tasa: payload.tasa ?? null,
   });
   if (error) throw new Error(rpcMessage(error, 'No se pudo crear la orden.'));
   return data;

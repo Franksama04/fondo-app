@@ -12,6 +12,10 @@ import {
   fetchRealWorkers,
   fetchSolicitudes,
   formatOrderMoney,
+  formatTasa,
+  parseTasaToCents,
+  equivalenteCupCents,
+  ORDER_TYPE_LABELS,
   loadDeliveryReceipts,
   saveDeliveryReceipt,
   submitCancelOrder,
@@ -25,20 +29,34 @@ import { countPendingItems, loadSyncQueue } from './syncQueue.js';
 import { isOnline, useOnlineStatus } from './useOnline.js';
 import { getOfflineStatus, OFFLINE_STATUS_EVENT, formatSavedAt } from './offlineCache.js';
 
-// Órdenes REALES (Supabase, migración 0006). Del jefe al trabajador:
-// el jefe crea la orden para un trabajador concreto; el trabajador la ve,
-// la entrega (con resumen) o la marca "No se pudo" (con motivo); solo el
-// jefe cancela mientras sigue pendiente. Sin comisiones, nunca: el dinero
-// sale de la caja del trabajador asignado al confirmar la entrega, y si
-// la orden falla o se cancela no se mueve nada.
+// Órdenes REALES (Supabase, migraciones 0006/0012/0013). Del jefe al
+// trabajador, con tipo: compra, venta o entrega. En compra/venta la
+// tasa va escrita en la orden por el jefe (no hay apartado de tasas);
+// en entrega no hay tasa y al confirmar solo se resta el monto. El
+// trabajador confirma (con resumen) o marca "No se pudo" (con motivo);
+// solo el jefe cancela mientras sigue pendiente. Sin comisiones, nunca,
+// y si la orden falla o se cancela no se mueve nada.
 // Sin conexión, cada acción queda en la cola y se envía sola al reconectar.
 
 const STATUS_LABELS = {
   pendiente: 'Pendiente',
-  completada: 'Entregada',
+  completada: 'Completada',
   fallida: 'No se pudo',
   cancelada: 'Cancelada',
 };
+
+// Qué tiene que hacer el trabajador con cada tipo, en una frase.
+function orderInstruction(order) {
+  const monto = formatOrderMoney(order.monto, currencyOf(order));
+  const equivalente = formatOrderMoney(order.equivalente_cup, 'CUP');
+  if (order.tipo === 'venta') {
+    return `Entregar ${monto} y cobrar ${equivalente} (tasa ${formatTasa(order.tasa)}).`;
+  }
+  if (order.tipo === 'compra') {
+    return `Recibir ${monto} y pagar ${equivalente} (tasa ${formatTasa(order.tasa)}).`;
+  }
+  return `Entregar ${monto}. Sin tasa: solo se resta de la caja al confirmar.`;
+}
 
 function formatDate(value) {
   if (!value) return '—';
@@ -70,6 +88,9 @@ function mergePendingOrders(serverOrders, queue, session) {
         beneficiario_direccion: d.beneficiario_direccion,
         moneda_id: d.moneda_id,
         monto: d.monto,
+        tipo: d.tipo || 'entrega',
+        tasa: d.tasa ?? null,
+        equivalente_cup: d.equivalente_cup ?? null,
         nota: d.nota,
         estado: 'pendiente',
         creada_en: d.ocurrio_en || item.createdAt,
@@ -155,6 +176,8 @@ export default function Orders({ session, onBack }) {
   const [address, setAddress] = useState('');
   const [currency, setCurrency] = useState('');
   const [amount, setAmount] = useState('');
+  const [orderType, setOrderType] = useState('venta');
+  const [rate, setRate] = useState('');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
@@ -262,6 +285,18 @@ export default function Orders({ session, onBack }) {
       setFormError('El monto debe ser mayor que 0 (máximo dos decimales).');
       return;
     }
+    const conTasa = orderType === 'compra' || orderType === 'venta';
+    const tasaCents = conTasa ? parseTasaToCents(rate) : null;
+    if (conTasa && selectedMoneda?.es_base) {
+      setFormError(
+        'La compra y la venta van en una divisa (USD, EUR…), no en CUP. Para entregar pesos elige el tipo Entrega.',
+      );
+      return;
+    }
+    if (conTasa && tasaCents === null) {
+      setFormError('Escribe la tasa de esta orden, mayor que 0. Ej. 960.');
+      return;
+    }
 
     setFormError('');
     setFormSuccess('');
@@ -276,8 +311,9 @@ export default function Orders({ session, onBack }) {
       telefono: phone,
       direccion: address,
       nota: note,
+      tipo: orderType,
+      tasaCents,
     });
-    payload.etiqueta = `${beneficiary.trim()} · ${formatOrderMoney(parsedCents, selectedMoneda?.codigo || '')}`;
 
     try {
       const result = await submitCreateOrder(payload);
@@ -285,11 +321,16 @@ export default function Orders({ session, onBack }) {
       setPhone('');
       setAddress('');
       setAmount('');
+      setRate('');
       setNote('');
       if (result.enviado) {
         setFormSuccess(
-          `Orden ${result.resultado?.codigo || ''} creada para ${selectedWorker?.nombre || 'el trabajador'}: ` +
-            `${formatOrderMoney(parsedCents, selectedMoneda?.codigo || '')}. Queda pendiente, sin comisiones.`,
+          `Orden de ${ORDER_TYPE_LABELS[orderType].toLowerCase()} ${result.resultado?.codigo || ''} creada para ` +
+            `${selectedWorker?.nombre || 'el trabajador'}: ${formatOrderMoney(parsedCents, selectedMoneda?.codigo || '')}` +
+            (payload.equivalente_cup
+              ? ` a tasa ${formatTasa(payload.tasa)} = ${formatOrderMoney(payload.equivalente_cup, 'CUP')}`
+              : '') +
+            '. Queda pendiente, sin comisiones.',
         );
       } else {
         setFormSuccess(
@@ -331,7 +372,7 @@ export default function Orders({ session, onBack }) {
     if (!text) {
       setActionError(
         action.type === 'deliver'
-          ? 'Escribe un resumen corto de la entrega.'
+          ? 'Escribe un resumen corto de lo hecho.'
           : 'Escribe el motivo.',
       );
       return;
@@ -342,21 +383,30 @@ export default function Orders({ session, onBack }) {
 
     try {
       if (action.type === 'deliver') {
-        const payload = buildConfirmPayload({ ordenId: target.id, etiqueta: `Entrega: ${label}`, resumen: text });
+        const payload = buildConfirmPayload({
+          ordenId: target.id,
+          etiqueta: `${ORDER_TYPE_LABELS[target.tipo] || 'Entrega'}: ${label}`,
+          resumen: text,
+        });
         const result = await submitConfirmOrder(payload);
         if (result.enviado) {
           saveDeliveryReceipt(target.id, text);
           setReceipts(loadDeliveryReceipts());
           setFeedback({
             type: 'success',
-            message: `Entrega confirmada de ${target.beneficiario_nombre}: se descontaron ${formatOrderMoney(target.monto, currencyOf(target))} de la caja del trabajador. Sin comisiones.`,
+            message:
+              target.tipo === 'venta'
+                ? `Venta confirmada con ${target.beneficiario_nombre}: salieron ${formatOrderMoney(target.monto, currencyOf(target))} y entraron ${formatOrderMoney(target.equivalente_cup, 'CUP')} en la caja. Sin comisiones.`
+                : target.tipo === 'compra'
+                  ? `Compra confirmada con ${target.beneficiario_nombre}: entraron ${formatOrderMoney(target.monto, currencyOf(target))} y salieron ${formatOrderMoney(target.equivalente_cup, 'CUP')} de la caja. Sin comisiones.`
+                  : `Entrega confirmada a ${target.beneficiario_nombre}: se descontaron ${formatOrderMoney(target.monto, currencyOf(target))} de la caja del trabajador. Sin comisiones.`,
           });
         } else {
           saveDeliveryReceipt(target.id, text);
           setReceipts(loadDeliveryReceipts());
           setFeedback({
             type: 'success',
-            message: 'Sin conexión: la entrega quedó pendiente y se enviará sola cuando vuelva internet. El resumen ya quedó guardado como comprobante.',
+            message: 'Sin conexión: la confirmación quedó pendiente y se enviará sola cuando vuelva internet. El resumen ya quedó guardado como comprobante.',
           });
         }
       } else if (action.type === 'fail') {
@@ -398,11 +448,17 @@ export default function Orders({ session, onBack }) {
     setFeedback(null);
     setFundOffer(null);
 
+    // En una compra lo que falta es CUP para pagar; en venta/entrega,
+    // la moneda de la orden para entregar.
+    const esCompra = order.tipo === 'compra';
+    const monedaBase = monedas.find((m) => m.es_base);
+    const monedaId = esCompra && monedaBase ? monedaBase.id : order.moneda_id;
+    const montoCents = esCompra ? order.equivalente_cup : order.monto;
     const payload = buildSolicitudPayload({
-      monedaId: order.moneda_id,
-      montoCents: order.monto,
-      nota: `Para entregar la orden ${order.codigo || ''} a ${order.beneficiario_nombre}.`,
-      etiqueta: `Pedir fondo: ${formatOrderMoney(order.monto, currencyOf(order))}`,
+      monedaId,
+      montoCents,
+      nota: `Para completar la orden ${order.codigo || ''} con ${order.beneficiario_nombre}.`,
+      etiqueta: `Pedir fondo: ${formatOrderMoney(montoCents, esCompra ? 'CUP' : currencyOf(order))}`,
     });
 
     try {
@@ -410,7 +466,7 @@ export default function Orders({ session, onBack }) {
       setFeedback({
         type: 'success',
         message: result.enviado
-          ? 'Fondo solicitado al jefe. Cuando lo apruebe, podrás confirmar la entrega.'
+          ? 'Fondo solicitado al jefe. Cuando lo apruebe, podrás confirmar la orden.'
           : 'Sin conexión: la solicitud de fondo quedó pendiente y se enviará sola cuando vuelva internet.',
       });
       await reload();
@@ -458,8 +514,8 @@ export default function Orders({ session, onBack }) {
           <p className="brand">FONDO</p>
           <h1 id="orders-title">Órdenes</h1>
           <p className="hint">
-            Del jefe al trabajador. El dinero sale de la caja del trabajador asignado al confirmar
-            la entrega. Sin comisiones.
+            Del jefe al trabajador: compra, venta o entrega. La tasa de
+            cada compra o venta va en la propia orden. Sin comisiones.
           </p>
         </div>
         <button className="btn btn-secondary btn-small" type="button" onClick={onBack}>
@@ -545,7 +601,38 @@ export default function Orders({ session, onBack }) {
           {isBoss && (
             <form className="login-form order-form" onSubmit={handleCreate} noValidate>
               <h2 className="order-form-title">Nueva orden</h2>
-              <p className="hint">Solo el nombre y el monto son obligatorios.</p>
+              <p className="hint">
+                Solo el nombre y el monto son obligatorios. En compra y
+                venta escribe también la tasa de esta orden.
+              </p>
+              <div className="field">
+                <span className="field-label" id="order-type-label">Tipo de orden</span>
+                <div className="order-type-tabs" role="group" aria-labelledby="order-type-label">
+                  {[
+                    ['venta', 'Venta', 'Entrega divisa, cobra CUP'],
+                    ['compra', 'Compra', 'Recibe divisa, paga CUP'],
+                    ['entrega', 'Entrega', 'Solo entregar, sin tasa'],
+                  ].map(([value, label, detail]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={
+                        orderType === value
+                          ? `order-type-tab order-type-tab-${value} order-type-tab-active`
+                          : `order-type-tab order-type-tab-${value}`
+                      }
+                      aria-pressed={orderType === value}
+                      onClick={() => {
+                        setOrderType(value);
+                        clearFormMessages();
+                      }}
+                    >
+                      <strong>{label}</strong>
+                      <small>{detail}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="field">
                 <label htmlFor="order-worker">Trabajador</label>
                 <select
@@ -571,7 +658,7 @@ export default function Orders({ session, onBack }) {
                 <small>
                   {workers.length === 0
                     ? 'Invita primero un trabajador en la pantalla Trabajadores.'
-                    : 'El monto se descuenta de su caja al confirmar la entrega.'}
+                    : 'Su caja se mueve cuando él confirma la orden.'}
                 </small>
               </div>
 
@@ -630,6 +717,40 @@ export default function Orders({ session, onBack }) {
               </div>
 
               </div>
+              {(orderType === 'compra' || orderType === 'venta') && (
+                <div className="field">
+                  <label htmlFor="order-rate">
+                    Tasa de esta orden (CUP por 1 {selectedMoneda?.codigo || 'divisa'})
+                  </label>
+                  <input
+                    id="order-rate"
+                    name="order-rate"
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    placeholder="Ej. 960"
+                    value={rate}
+                    onChange={(event) => {
+                      setRate(event.target.value);
+                      clearFormMessages();
+                    }}
+                  />
+                  <small>
+                    {(() => {
+                      const cents = parseMoneyToCents(amount);
+                      const tasaCents = parseTasaToCents(rate);
+                      if (cents && tasaCents) {
+                        return (
+                          `${formatOrderMoney(cents, selectedMoneda?.codigo || '')} a ${formatTasa(tasaCents / 100)} = ` +
+                          `${formatOrderMoney(equivalenteCupCents(cents, tasaCents), 'CUP')} ` +
+                          (orderType === 'venta' ? 'que cobra el trabajador.' : 'que paga el trabajador.')
+                        );
+                      }
+                      return 'La tasa queda guardada en la orden; no hay tasa general que cambiar.';
+                    })()}
+                  </small>
+                </div>
+              )}
               <details className="optional-details">
                 <summary>Datos opcionales (teléfono, dirección, nota)</summary>
                 <p className="hint">Si es un cliente fijo, puedes dejarlos vacíos.</p>
@@ -763,6 +884,9 @@ export default function Orders({ session, onBack }) {
                           <span className={`order-status order-status-${order.estado === 'completada' ? 'delivered' : order.estado === 'fallida' ? 'failed' : order.estado === 'cancelada' ? 'cancelled' : 'pending'}`}>
                             {STATUS_LABELS[order.estado] || order.estado}
                           </span>
+                          <span className={`order-type-badge order-type-badge-${order.tipo || 'entrega'}`}>
+                            {ORDER_TYPE_LABELS[order.tipo] || 'Entrega'}
+                          </span>
                           {order._pending && <span className="sync-badge">Pendiente de enviar</span>}
                           <h3 className="order-beneficiary">{order.beneficiario_nombre}</h3>
                         </div>
@@ -770,6 +894,8 @@ export default function Orders({ session, onBack }) {
                           {formatOrderMoney(order.monto, currencyOf(order))}
                         </strong>
                       </div>
+
+                      <p className="order-instruction">{orderInstruction(order)}</p>
 
                       <dl className="order-details">
                         <div>
@@ -788,6 +914,18 @@ export default function Orders({ session, onBack }) {
                             <dd>{order.beneficiario_direccion}</dd>
                           </div>
                         )}
+                        {(order.tipo === 'compra' || order.tipo === 'venta') && (
+                          <>
+                            <div>
+                              <dt>Tasa</dt>
+                              <dd>{formatTasa(order.tasa)} CUP</dd>
+                            </div>
+                            <div>
+                              <dt>Equivalente</dt>
+                              <dd>{formatOrderMoney(order.equivalente_cup, 'CUP')}</dd>
+                            </div>
+                          </>
+                        )}
                         <div>
                           <dt>Creada</dt>
                           <dd>{formatDate(order.creada_en)}</dd>
@@ -800,7 +938,7 @@ export default function Orders({ session, onBack }) {
                         <p className="order-trace">
                           {receipt
                             ? `Resumen: ${receipt.summary} · ${formatDate(order.completada_en)}`
-                            : `Entregada · ${formatDate(order.completada_en)}`}
+                            : `Completada · ${formatDate(order.completada_en)}`}
                           {order.conflicto ? ' · En revisión por conflicto' : ''}
                         </p>
                       )}
@@ -827,7 +965,11 @@ export default function Orders({ session, onBack }) {
                                 type="button"
                                 onClick={() => startAction(order, 'deliver')}
                               >
-                                Confirmar entrega
+                                {order.tipo === 'venta'
+                                  ? 'Confirmar venta'
+                                  : order.tipo === 'compra'
+                                    ? 'Confirmar compra'
+                                    : 'Confirmar entrega'}
                               </button>
                               <button
                                 className="btn btn-secondary btn-small"
@@ -872,7 +1014,7 @@ export default function Orders({ session, onBack }) {
                         <form className="order-action-form" onSubmit={handleActionSubmit}>
                           <label htmlFor={`order-action-${order.id}`}>
                             {action.type === 'deliver'
-                              ? 'Resumen corto de la entrega'
+                              ? 'Resumen corto de lo hecho'
                               : action.type === 'fail'
                                 ? 'Motivo de "No se pudo"'
                                 : 'Motivo de la cancelación'}
@@ -884,7 +1026,7 @@ export default function Orders({ session, onBack }) {
                             autoComplete="off"
                             placeholder={
                               action.type === 'deliver'
-                                ? 'Ej. Entregado en mano al beneficiario'
+                                ? 'Ej. Hecho en mano con el cliente'
                                 : action.type === 'fail'
                                   ? 'Ej. No se encontró la dirección'
                                   : 'Ej. El beneficiario ya no está'
@@ -907,7 +1049,7 @@ export default function Orders({ session, onBack }) {
                               {actionWorking
                                 ? 'Guardando…'
                                 : action.type === 'deliver'
-                                  ? 'Guardar entrega'
+                                  ? 'Guardar confirmación'
                                   : action.type === 'fail'
                                     ? 'Guardar motivo'
                                     : 'Cancelar orden'}

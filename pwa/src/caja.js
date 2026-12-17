@@ -1,12 +1,12 @@
 import { supabase } from './supabase.js';
 import { isNetworkError } from './offlineCache.js';
 
-// Asignaciones y tasas reales (Supabase, solo jefe). No hay caja central:
-// el jefe asigna dinero directo a la caja de cada trabajador
-// (asignar_fondo) y lo recoge desasignando (desasignar_fondo), que es el
-// cierre manual. Los saldos NUNCA se editan directo: cada asignación o
-// desasignación es un movimiento en el libro. Las tasas se cambian con
-// definir_tasa, que cierra la tasa anterior y crea una fila nueva.
+// Caja de los trabajadores (Supabase, solo jefe). No hay caja central
+// ni apartado de tasas: el jefe asigna dinero directo a la caja de
+// cada trabajador (asignar_fondo) y lo recoge desasignando
+// (desasignar_fondo), que es el cierre manual. La tasa de cada compra
+// o venta va escrita en la propia orden. Los saldos NUNCA se editan
+// directo: cada asignación o desasignación es un movimiento en el libro.
 // Montos en centavos (minor units): 100 = 1.00 en la moneda.
 
 function newUuid() {
@@ -33,41 +33,12 @@ function rpcMessage(error, fallback) {
   }
   if (message.includes('MONTO_INVALIDO')) return 'El monto debe ser mayor que 0.';
   if (message.includes('MONEDA_NO_EXISTE')) return 'Esa moneda no existe en tu fondo.';
-  if (message.includes('TASA_INVALIDA')) {
-    return 'La tasa debe ser mayor que 0 en compra y en venta.';
-  }
-  if (message.includes('MONEDA_BASE_SIN_TASA')) {
-    return 'La moneda base (CUP) no lleva tasa.';
-  }
-  if (message.includes('TASA_MAS_NUEVA_EXISTE')) {
-    return 'Ya hay una tasa más nueva registrada para esa moneda.';
-  }
   if (message.includes('SOLO_JEFE')) return 'Solo el jefe puede hacer esto.';
   if (message.includes('NO_ACTIVADO')) {
     return 'Tu cuenta está en modo lectura: activa tu fondo con el código de activación para poder usarla.';
   }
   return message ? `${fallback} (${message})` : fallback;
 }
-
-export async function definirTasa({ monedaId, compra, venta }) {
-  if (!supabase) throw new Error('Sin conexión a Supabase.');
-  const compraNum = Number(String(compra).replace(',', '.'));
-  const ventaNum = Number(String(venta).replace(',', '.'));
-  if (!Number.isFinite(compraNum) || compraNum <= 0) {
-    throw new Error('La tasa de compra debe ser mayor que 0.');
-  }
-  if (!Number.isFinite(ventaNum) || ventaNum <= 0) {
-    throw new Error('La tasa de venta debe ser mayor que 0.');
-  }
-  const { error } = await supabase.rpc('definir_tasa', {
-    p_id: newUuid(),
-    p_moneda_id: monedaId,
-    p_tasa_compra: compraNum,
-    p_tasa_venta: ventaNum,
-  });
-  if (error) throw new Error(rpcMessage(error, 'No se pudo cambiar la tasa.'));
-}
-
 
 export async function cargarTrabajadoresCaja() {
   if (!supabase) return [];

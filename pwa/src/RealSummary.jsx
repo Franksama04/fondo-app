@@ -1,18 +1,13 @@
 import { useEffect, useState } from 'react';
-import {
-  fetchActiveRates,
-  fetchBalances,
-  fetchWorkerOrders,
-} from './realData.js';
+import { fetchBalances, fetchWorkerOrders } from './realData.js';
+import { ORDER_TYPE_LABELS, formatOrderMoney, formatTasa } from './realOrders.js';
 
 const moneyFormatter = new Intl.NumberFormat('es-ES', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
 
-const rateFormatter = new Intl.NumberFormat('es-ES', {
-  maximumFractionDigits: 6,
-});
+
 
 const ORDER_STATUS = {
   pendiente: { label: 'Pendiente', className: 'pending' },
@@ -27,10 +22,6 @@ function formatCents(cents) {
   return moneyFormatter.format(value / 100);
 }
 
-function formatRate(value) {
-  const number = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(number) ? rateFormatter.format(number) : '—';
-}
 
 function currencyOf(row) {
   const moneda = row?.monedas;
@@ -59,7 +50,6 @@ export default function RealSummary({ session }) {
     loading: true,
     error: '',
     balances: [],
-    rates: [],
     orders: [],
   });
 
@@ -69,10 +59,7 @@ export default function RealSummary({ session }) {
     async function load() {
       try {
         const scope = session?.userId ? { userId: session.userId, orgId: session.orgId || '' } : undefined;
-        const [balances, rates] = await Promise.all([
-          fetchBalances(scope),
-          fetchActiveRates(scope),
-        ]);
+        const balances = await fetchBalances(scope);
 
         let orders = [];
         if (session.role === 'trabajador') {
@@ -80,14 +67,13 @@ export default function RealSummary({ session }) {
         }
 
         if (!active) return;
-        setState({ loading: false, error: '', balances, rates, orders });
+        setState({ loading: false, error: '', balances, orders });
       } catch (error) {
         if (!active) return;
         setState({
           loading: false,
           error: error.message || 'No se pudieron cargar tus datos.',
           balances: [],
-          rates: [],
           orders: [],
         });
       }
@@ -160,25 +146,6 @@ export default function RealSummary({ session }) {
         )}
       </section>
 
-      <section className="real-block" aria-labelledby="real-rates-title">
-        <h2 id="real-rates-title">Tasas vigentes</h2>
-        {state.rates.length === 0 ? (
-          <p className="hint">No hay tasa vigente registrada.</p>
-        ) : (
-          <ul className="real-rates">
-            {state.rates.map((rate) => (
-              <li className="real-rate" key={rate.moneda_id}>
-                <strong>{currencyOf(rate) || 'DIVISA'}</strong>
-                <span>
-                  Compra {formatRate(rate.tasa_compra)} · Venta{' '}
-                  {formatRate(rate.tasa_venta)} CUP
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
       {session.role === 'trabajador' && (
         <section className="real-block" aria-labelledby="real-orders-title">
           <h2 id="real-orders-title">
@@ -209,7 +176,11 @@ export default function RealSummary({ session }) {
                       {order.beneficiario_nombre}
                     </span>
                     <span className="real-order-meta">
-                      {order.codigo} · {formatDate(order.creada_en)}
+                      {ORDER_TYPE_LABELS[order.tipo] || 'Entrega'} · {order.codigo} ·{' '}
+                      {formatDate(order.creada_en)}
+                      {order.tipo === 'compra' || order.tipo === 'venta'
+                        ? ` · Tasa ${formatTasa(order.tasa)} · ${formatOrderMoney(order.equivalente_cup, 'CUP')}`
+                        : ''}
                     </span>
                   </li>
                 );

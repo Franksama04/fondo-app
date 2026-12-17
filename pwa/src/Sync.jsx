@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { loadSyncQueue, countPendingItems } from './syncQueue.js';
+import { useEffect, useState } from 'react';
+import { loadSyncQueue, countPendingItems, SYNC_QUEUE_EVENT } from './syncQueue.js';
 import { syncPendingItems } from './sync.js';
 
 const TYPE_LABELS = {
@@ -89,6 +89,46 @@ export default function Sync({ onBack }) {
   const pendingCount = countPendingItems(queue);
   const syncedCount = queue.filter((item) => item.status === 'sincronizado').length;
   const errorCount = queue.filter((item) => item.status === 'error' || item.error).length;
+  const pendingWithError = queue.some(
+    (item) => item.status === 'pendiente' && item.error,
+  );
+
+  // Estado, no tarea: al abrir esta pantalla la cola se intenta enviar
+  // sola (igual que al abrir la app y al volver la conexión). El botón
+  // de reintento solo aparece si algo quedó pendiente con error.
+  useEffect(() => {
+    let active = true;
+    async function autoSync() {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (active) setQueue(loadSyncQueue());
+        return;
+      }
+      setSyncing(true);
+      try {
+        const result = await syncPendingItems();
+        if (active) {
+          setQueue(result.queue);
+          setMessage(result.message);
+        }
+      } catch {
+        if (active) setQueue(loadSyncQueue());
+      } finally {
+        if (active) setSyncing(false);
+      }
+    }
+    autoSync();
+    function handleQueue() {
+      setQueue(loadSyncQueue());
+      autoSync();
+    }
+    window.addEventListener(SYNC_QUEUE_EVENT, handleQueue);
+    window.addEventListener('online', autoSync);
+    return () => {
+      active = false;
+      window.removeEventListener(SYNC_QUEUE_EVENT, handleQueue);
+      window.removeEventListener('online', autoSync);
+    };
+  }, []);
 
   async function handleSync() {
     setSyncing(true);
@@ -116,7 +156,9 @@ export default function Sync({ onBack }) {
           <p className="brand">FONDO</p>
           <h1 id="sync-title">Sincronización</h1>
           <p className="hint">
-            Operaciones y órdenes guardadas en este dispositivo para enviar cuando haya conexión.
+            La sincronización es automática: lo pendiente se envía solo al
+            abrir la app, al recuperar conexión y tras cada acción. Aquí
+            solo ves el estado; no tienes que tocar ningún botón.
           </p>
         </div>
         <button className="btn btn-secondary btn-small" type="button" onClick={onBack}>
@@ -139,14 +181,24 @@ export default function Sync({ onBack }) {
         </div>
       </section>
 
-      <button
-        className="btn sync-button"
-        type="button"
-        onClick={handleSync}
-        disabled={syncing}
-      >
-        {syncing ? 'Sincronizando…' : 'Sincronizar ahora'}
-      </button>
+      <p className="hint" role="status">
+        {syncing
+          ? 'Enviando pendientes…'
+          : pendingCount > 0
+            ? 'Pendientes guardados en este equipo: se enviarán solos cuando haya conexión.'
+            : 'Todo enviado.'}
+      </p>
+
+      {pendingWithError && (
+        <button
+          className="btn btn-secondary sync-button"
+          type="button"
+          onClick={handleSync}
+          disabled={syncing}
+        >
+          {syncing ? 'Reintentando…' : 'Reintentar ahora'}
+        </button>
+      )}
 
       {message && (
         <p

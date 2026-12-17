@@ -4,7 +4,11 @@
  * - Almacenamiento persistente versionado en localStorage (datos pequeños),
  *   aislado por usuario + organización + recurso + parámetros.
  * - Si hay red: pide a Supabase y al tener éxito guarda la copia y devuelve
- *   datos frescos.
+ *   datos frescos. Si la red tarda más de SLOW_NETWORK_MS y hay copia,
+ *   devuelve la copia al momento y la petición sigue en segundo plano
+ *   actualizando la copia: ninguna pantalla se queda en "cargando" con
+ *   una conexión lenta. Las lecturas simultáneas del mismo recurso se
+ *   comparten (una sola petición).
  * - Si no hay red o la petición falla por red/tiempo agotado: devuelve la
  *   última copia buena y marca el estado "datos de la última vez" (fecha).
  * - Si el servidor responde un error real (RLS, validación, código Supabase),
@@ -24,6 +28,7 @@ export const OFFLINE_CACHE_EVENT = 'fondo-offline-cache';
 export const OFFLINE_STATUS_EVENT = 'fondo-offline-status';
 
 const DEFAULT_TIMEOUT_MS = 12000;
+const SLOW_NETWORK_MS = 2500;
 
 export const OFFLINE_NEED_CONNECTION_MESSAGE =
   'Necesitas conexión a internet la primera vez para cargar estos datos. Después podrás verlos sin conexión.';
@@ -292,6 +297,20 @@ export function clearCacheHit() {
  * @param {boolean} [opts.forceNetwork] si true, no devuelve cache antes de intentar red
  * @returns {Promise<{data:any, fromCache:boolean, savedAt:string|null}>}
  */
+// Peticiones en vuelo por clave: la precarga de App y la pantalla que
+// se abre a la vez comparten una sola llamada a Supabase.
+const inflightReads = new Map();
+
+function fetchFreshShared(key, fetcher, timeoutMs, resource) {
+  const existing = inflightReads.get(key);
+  if (existing) return existing;
+  const promise = withTimeout(fetcher(), timeoutMs, resource).finally(() => {
+    if (inflightReads.get(key) === promise) inflightReads.delete(key);
+  });
+  inflightReads.set(key, promise);
+  return promise;
+}
+
 export async function cachedRead({
   scope,
   resource,
@@ -312,8 +331,42 @@ export async function cachedRead({
     throw makeOfflineError();
   }
 
+  const key = buildCacheKey({ scope, resource, params });
+  const freshPromise = fetchFreshShared(key, fetcher, timeoutMs, resource);
+
+  // Red lenta con copia guardada: mostrar la copia ya y refrescar en
+  // segundo plano (la copia se actualiza y se avisa con el evento).
+  if (entry && !forceNetwork) {
+    const slow = new Promise((resolve) => {
+      setTimeout(() => resolve('slow'), SLOW_NETWORK_MS);
+    });
+    const winner = await Promise.race([
+      freshPromise.then(
+        () => 'fresh',
+        () => 'error',
+      ),
+      slow,
+    ]);
+    if (winner === 'slow') {
+      freshPromise
+        .then((data) => {
+          const written = writeCacheEntry({ scope, resource, params, data, storage });
+          emitEvent(OFFLINE_CACHE_EVENT, {
+            type: 'fresh',
+            resource,
+            savedAt: written?.savedAt || nowIso(),
+          });
+        })
+        .catch(() => {
+          // La copia sigue siendo la última buena; nada se pierde.
+        });
+      reportCacheHit({ resource, savedAt: entry.savedAt });
+      return { data: entry.data, fromCache: true, savedAt: entry.savedAt };
+    }
+  }
+
   try {
-    const data = await withTimeout(fetcher(), timeoutMs, resource);
+    const data = await freshPromise;
     const written = writeCacheEntry({ scope, resource, params, data, storage });
     // Si llegó fresco, ya no estamos "mostrando copia" por este recurso.
     // (otros recursos podrían seguir en modo copia; el banner global se recalcula en App)
