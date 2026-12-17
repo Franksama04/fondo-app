@@ -49,7 +49,7 @@ jobs:
           mkdir docs
           cp -r pwa/dist/. docs/
           test -f docs/index.html
-          grep -q "fondo-shell-v14" docs/sw.js && echo "Service worker v14 OK"
+          grep -q "fondo-shell-v15" docs/sw.js && echo "Service worker v15 OK"
 
       - name: Subir docs/ a main
         run: |
