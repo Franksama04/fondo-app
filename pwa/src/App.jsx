@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import Login from './Login.jsx';
 import Orders from './Orders.jsx';
 import Workers from './Workers.jsx';
+import Historial from './Historial.jsx';
 import Sync from './Sync.jsx';
 import RealSummary from './RealSummary.jsx';
 import Caja from './Caja.jsx';
@@ -38,6 +39,7 @@ function Welcome({
   onLogout,
   onOpenOrders,
   onOpenWorkers,
+  onOpenHistorial,
   onOpenSync,
   onOpenCaja,
   onOpenSuperAdmin,
@@ -138,6 +140,7 @@ function Welcome({
               detail="Pendientes y completadas"
               onClick={onOpenOrders}
             />
+          <QuickAction title="Historial" detail="Todas las operaciones de tu fondo" onClick={onOpenHistorial} />
           </>
         ) : (
           <>
@@ -365,7 +368,7 @@ export default function App() {
         <Caja focus={cajaFocus} onBack={() => setView('welcome')} />
       ) : view === 'orders' ? (
         <Orders session={session} onBack={() => setView('welcome')} />
-      ) : view === 'sync' ? (
+      ) : view === 'historial' ? (<Historial session={session} online={online} onBack={() => setView('welcome')} />) : view === 'sync' ? (
         <Sync onBack={() => setView('welcome')} />
       ) : view === 'superadmin' ? (
         <SuperAdminPanel onBack={() => setView('welcome')} />
@@ -376,7 +379,7 @@ export default function App() {
           pendingCount={pendingCount}
           onLogout={handleLogout}
           onOpenOrders={() => setView('orders')}
-          onOpenWorkers={() => setView('workers')}
+          onOpenWorkers={() => setView('workers')} onOpenHistorial={() => setView('historial')}
           onOpenSync={() => setView('sync')}
           onOpenCaja={(focus) => { setCajaFocus(focus || ''); setView('caja'); }}
           onOpenSuperAdmin={() => setView('superadmin')}
