@@ -1343,3 +1343,79 @@ button, input, select, textarea, summary, a { -webkit-tap-highlight-color: trans
   .historial-monto { font-size: .95rem; }
   .historial-detalle dl div { grid-template-columns: 112px 1fr; }
 }
+
+
+/* === Teléfono (320-430px): nada se sale de la pantalla ===
+   Causa raíz de las cajas descolocadas: los inputs/selects y los hijos
+   flex/grid traen min-width:auto, así que su ancho mínimo intrínseco
+   (tamaño del input, texto largo de un select, número grande con
+   white-space:nowrap) empuja la caja fuera de su columna. Se corrige
+   el patrón común para todas las pantallas, no pantalla por pantalla. */
+html, body { overflow-x: clip; max-width: 100%; }
+*, *::before, *::after { box-sizing: border-box; }
+img, svg, video, canvas, iframe { max-width: 100%; }
+input, select, textarea, button { max-width: 100%; min-width: 0; }
+div, section, article, header, footer, main, form, fieldset, label, li { min-width: 0; }
+h1, h2, h3, h4, p, label, li, dt, dd, span, strong, small, a { overflow-wrap: anywhere; }
+button { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
+table { display: block; max-width: 100%; overflow-x: auto; }
+dialog, [class*="modal"], [class*="sheet"] { max-width: calc(100vw - 24px); }
+
+/* Formularios: monto, tasa, moneda y demás campos siempre dentro. */
+.field { min-width: 0; }
+.field input, .field select, .field textarea { width: 100%; min-width: 0; max-width: 100%; }
+.field-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+.field-row > * { min-width: 0; }
+.historial-filtros { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.historial-filtros select, .historial-buscador input { min-width: 0; max-width: 100%; }
+.historial-chips { max-width: 100%; }
+
+/* Rejillas de tarjetas y acciones: la columna nunca exige más que la pantalla. */
+.balances, .order-actions { grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); }
+.historial-totales { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.order-type-tabs, .mode-tabs, .sub-tabs, .role-switch, .auth-switch, .quick-actions { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+.order-action-buttons .btn, .invite-actions .btn { flex: 1 1 120px; min-width: 0; }
+
+/* Cabeceras y filas: el título cede y el botón puede bajar de línea. */
+.app-header, .dashboard-head, .workers-header, .historial-header, .order-card-head, .panel-head, .section-head, .sync-banner, .registro-codigo-row, .balance-row, .real-balance-row, .worker-item, .historial-detalle header { flex-wrap: wrap; }
+.btn-small { white-space: normal; flex: 0 1 auto; }
+.historial-header > div, .historial-main, .order-head-main { flex: 1 1 auto; min-width: 0; }
+
+/* Números grandes: se reducen con elegancia y, si aún no caben, parten. */
+.real-balance-value { white-space: normal; overflow-wrap: anywhere; font-size: clamp(1.05rem, 6vw, 1.5rem); text-align: right; }
+.order-amount, .real-order-amount { white-space: normal; overflow-wrap: anywhere; font-size: clamp(1rem, 5.4vw, 1.25rem); text-align: right; }
+.historial-monto { white-space: normal; overflow-wrap: anywhere; flex: 0 1 auto; text-align: right; }
+.historial-hora { white-space: normal; }
+.balance-chip { max-width: 100%; flex-wrap: wrap; }
+.balance-chip strong, .balance-card strong, .historial-total strong { overflow-wrap: anywhere; }
+.worker-phone { overflow-wrap: anywhere; }
+.registro-codigo { font-size: clamp(1.05rem, 6vw, 1.6rem); letter-spacing: .1em; overflow-wrap: anywhere; min-width: 0; }
+.invite-code { overflow-wrap: anywhere; }
+
+@media (max-width: 430px) {
+  .field-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .field label { font-size: .88rem; }
+  .historial-filtros { grid-template-columns: minmax(0, 1fr); }
+  .historial-total { grid-template-columns: minmax(0, 96px) minmax(0, 1fr); }
+  .historial-detalle { padding: 16px; }
+  .historial-detalle dl div { grid-template-columns: minmax(0, 104px) minmax(0, 1fr); gap: 10px; }
+  .invite-code { letter-spacing: .18em; }
+}
+
+@media (max-width: 360px) {
+  .app { padding-left: 8px; padding-right: 8px; }
+  .card, .panel { padding-left: 12px; padding-right: 12px; }
+  .order-card, .historial-row { padding-left: 12px; padding-right: 12px; }
+}
+
+/* En 320-340px monto+moneda lado a lado quedan apretados: se apilan. */
+@media (max-width: 340px) {
+  .field-row { grid-template-columns: minmax(0, 1fr); }
+  .historial-detalle dl div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+
+/* Los totales del historial siguen en una columna en teléfono. */
+@media (max-width: 520px) { .historial-totales { grid-template-columns: minmax(0, 1fr); } }
+.order-type-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mode-tabs, .sub-tabs, .role-switch, .auth-switch, .quick-actions { grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); }
