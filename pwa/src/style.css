@@ -1419,3 +1419,7 @@ dialog, [class*="modal"], [class*="sheet"] { max-width: calc(100vw - 24px); }
 @media (max-width: 520px) { .historial-totales { grid-template-columns: minmax(0, 1fr); } }
 .order-type-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .mode-tabs, .sub-tabs, .role-switch, .auth-switch, .quick-actions { grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); }
+
+/* Las acciones rápidas conservan su diseño: 2 columnas y 3 en ancho. */
+.quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 720px) { .quick-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
