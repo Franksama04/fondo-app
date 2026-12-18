@@ -30,14 +30,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: pwa/package-lock.json
 
       - name: Build de la PWA
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
+          node --check pwa/public/sw.js
           cd pwa && npm install && npm run build && test -f dist/index.html
-          echo "Comprobando que no haya secretos en el código…"
+          echo "Comprobando que no haya secretos en el código..."
           if grep -rInE "service_role|service-role|sb_secret|supabase\.co" pwa/src/ 2>/dev/null; then
             echo "ERROR: posible secreto o URL escrita a mano en pwa/src."
             exit 1
@@ -49,12 +52,13 @@ jobs:
           mkdir docs
           cp -r pwa/dist/. docs/
           test -f docs/index.html
-          grep -q "fondo-shell-v19" docs/sw.js && echo "Service worker v19 OK"
+          node --check docs/sw.js
+          grep -q "fondo-shell-v20" docs/sw.js && echo "Service worker v20 OK"
 
       - name: Subir docs/ a main
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add docs/
-          git commit -m "Publicar PWA: historial del jefe (service worker v17)" || echo "Nothing to commit"
+          git commit -m "Publicar PWA (service worker v20)" || echo "Nothing to commit"
           git push origin main
