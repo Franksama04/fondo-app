@@ -39,7 +39,11 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
           node --check pwa/public/sw.js
-          cd pwa && npm install && npm run build && test -f dist/index.html
+          cd pwa
+          npm install
+          npm run build
+          test -f dist/index.html
+          cd ..
           echo "Comprobando que no haya secretos en el código..."
           if grep -rInE "service_role|service-role|sb_secret|supabase\.co" pwa/src/ 2>/dev/null; then
             echo "ERROR: posible secreto o URL escrita a mano en pwa/src."
