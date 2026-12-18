@@ -71,6 +71,9 @@ function FilaHistorial({ fila, onAbrir }) {
         <span className="historial-cliente">{fila.cliente}</span>
         <span className="historial-sub">
           {fila.trabajador}
+          {fila.origen === 'trabajador' && fila.tipo === 'compra'
+            ? ' · Compra del trabajador'
+            : ''}
           {(fila.tipo === 'compra' || fila.tipo === 'venta') && fila.tasa
             ? ` · Tasa ${formatTasa(fila.tasa)} · ${formatOrderMoney(fila.equivalente_cup_cents, 'CUP')}`
             : ''}
@@ -88,10 +91,18 @@ function DetalleHistorial({ fila, onCerrar }) {
   const filas = [
     ['Tipo', ETIQUETAS[fila.tipo] || fila.tipo],
     ['Estado', estadoTexto(fila)],
-    [fila.tipo === 'asignado' || fila.tipo === 'desasignado' ? 'Trabajador' : 'Cliente', fila.cliente],
+    [fila.tipo === 'asignado' || fila.tipo === 'desasignado' ? 'Trabajador' : fila.tipo === 'compra' && fila.origen === 'trabajador' ? 'Vendedor' : 'Cliente', fila.cliente],
     ['Trabajador', fila.trabajador],
     ['Monto', formatOrderMoney(fila.monto_cents, fila.moneda)],
   ];
+  if (fila.origen) {
+    filas.push([
+      'Origen',
+      fila.origen === 'trabajador'
+        ? 'Registrada por el trabajador'
+        : 'Orden del jefe',
+    ]);
+  }
   if ((fila.tipo === 'compra' || fila.tipo === 'venta') && fila.tasa) {
     filas.push(['Tasa', formatTasa(fila.tasa)]);
     filas.push(['Equivalente', formatOrderMoney(fila.equivalente_cup_cents, 'CUP')]);

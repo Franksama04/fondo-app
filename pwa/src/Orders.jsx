@@ -24,6 +24,7 @@ import {
   submitFailOrder,
   submitResolverFondo,
   submitSolicitudFondo,
+  applyPendingBalanceEffects,
 } from './realOrders.js';
 import { countPendingItems, loadSyncQueue } from './syncQueue.js';
 import { isOnline, useOnlineStatus } from './useOnline.js';
@@ -100,6 +101,32 @@ function mergePendingOrders(serverOrders, queue, session) {
         monedas: { codigo: d.moneda_codigo || '' },
         _pending: true,
         _pendingLabel: 'Pendiente de enviar',
+      });
+      byId.add(d.id);
+    } else if (item.type === 'compra_trabajador') {
+      if (byId.has(d.id)) continue;
+      merged.unshift({
+        id: d.id,
+        codigo: 'PENDIENTE',
+        creada_por: session?.userId || null,
+        trabajador_id: session?.userId || null,
+        beneficiario_nombre: d.vendedor_nombre,
+        beneficiario_telefono: d.vendedor_telefono,
+        beneficiario_direccion: d.vendedor_direccion,
+        moneda_id: d.moneda_id,
+        monto: d.monto,
+        tipo: 'compra',
+        tasa: d.tasa ?? null,
+        equivalente_cup: d.equivalente_cup ?? null,
+        nota: d.nota,
+        estado: 'completada',
+        creada_en: d.ocurrio_en || item.createdAt,
+        completada_en: d.ocurrio_en || item.createdAt,
+        motivo_fallo: null,
+        motivo_cancelacion: null,
+        monedas: { codigo: d.moneda_codigo || '' },
+        _pending: true,
+        _pendingLabel: 'Compra pendiente de enviar',
       });
       byId.add(d.id);
     } else if (item.type === 'orden_confirmar') {
@@ -205,7 +232,7 @@ export default function Orders({ session, onBack }) {
         fetchSolicitudes(session, scope),
       ]);
       setMonedas(loadedMonedas);
-      setBalances(loadedBalances);
+      setBalances(applyPendingBalanceEffects(loadedBalances, loadSyncQueue(), loadedOrders, session?.userId));
       setOrders(loadedOrders);
       setSolicitudes(loadedSolicitudes);
       setSavedAt(getOfflineStatus().savedAt);
@@ -334,7 +361,9 @@ export default function Orders({ session, onBack }) {
         );
       } else {
         setFormSuccess(
-          'Sin conexión: la orden quedó pendiente en este dispositivo y se enviará sola cuando vuelva internet.',
+          isOnline()
+            ? 'Orden registrada en este dispositivo: se está enviando y aparecerá al trabajador al confirmarse. Si la señal falla, queda pendiente y se reintenta sola.'
+            : 'Sin conexión: la orden quedó pendiente en este dispositivo y se enviará sola cuando vuelva internet.',
         );
       }
       setPendingCount(countPendingItems(loadSyncQueue()));
@@ -406,7 +435,7 @@ export default function Orders({ session, onBack }) {
           setReceipts(loadDeliveryReceipts());
           setFeedback({
             type: 'success',
-            message: 'Sin conexión: la confirmación quedó pendiente y se enviará sola cuando vuelva internet. El resumen ya quedó guardado como comprobante.',
+            message: 'Confirmación registrada: tu caja ya se actualizó en pantalla y el envío va detrás; si la señal falla, queda pendiente y se reintenta solo, sin duplicarse.',
           });
         }
       } else if (action.type === 'fail') {
@@ -887,7 +916,10 @@ export default function Orders({ session, onBack }) {
                           <span className={`order-type-badge order-type-badge-${order.tipo || 'entrega'}`}>
                             {ORDER_TYPE_LABELS[order.tipo] || 'Entrega'}
                           </span>
-                          {order._pending && <span className="sync-badge">Pendiente de enviar</span>}
+                          {order.creada_por && order.creada_por === order.trabajador_id && order.tipo === 'compra' && (
+                            <span className="sync-badge">Compra del trabajador</span>
+                          )}
+                          {order._pending && <span className="sync-badge">{order._pendingLabel || 'Pendiente de enviar'}</span>}
                           <h3 className="order-beneficiary">{order.beneficiario_nombre}</h3>
                         </div>
                         <strong className="order-amount">

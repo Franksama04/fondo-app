@@ -25,6 +25,7 @@ async function sendQueueItem(item) {
     item.type === 'orden_confirmar' ||
     item.type === 'orden_fallida' ||
     item.type === 'orden_cancelar' ||
+    item.type === 'compra_trabajador' ||
     item.type === 'solicitud_fondo' ||
     item.type === 'resolver_fondo'
   ) {
@@ -45,7 +46,7 @@ async function sendQueueItem(item) {
   );
 }
 
-async function runSync() {
+async function runSync({ force = false } = {}) {
   const queue = loadSyncQueue();
 
   if (!hasSupabase || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
@@ -59,8 +60,10 @@ async function runSync() {
     };
   }
 
+  const now = Date.now();
   const pendingIds = queue
     .filter((item) => item.status === SYNC_STATUS.PENDING)
+    .filter((item) => force || !item.nextAttemptAt || new Date(item.nextAttemptAt).getTime() <= now)
     .map((item) => item.id);
 
   let currentQueue = queue;
@@ -122,10 +125,10 @@ async function runSync() {
 let activeSync = null;
 
 // Evita dos envíos simultáneos si se pulsa el botón varias veces seguidas.
-export function syncPendingItems() {
+export function syncPendingItems(options) {
   if (activeSync) return activeSync;
 
-  activeSync = runSync().finally(() => {
+  activeSync = runSync(options).finally(() => {
     activeSync = null;
   });
 

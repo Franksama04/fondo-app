@@ -27,8 +27,12 @@ export const CACHE_INDEX_PREFIX = 'fondo.cacheIndex.v1.';
 export const OFFLINE_CACHE_EVENT = 'fondo-offline-cache';
 export const OFFLINE_STATUS_EVENT = 'fondo-offline-status';
 
-const DEFAULT_TIMEOUT_MS = 12000;
-const SLOW_NETWORK_MS = 2500;
+const DEFAULT_TIMEOUT_MS = 8000;
+const SLOW_NETWORK_MS = 700;
+// Con copia guardada, la pantalla abre AL INSTANTE con ella y la red
+// refresca detrás (stale-while-revalidate). Dentro de esta ventana ni
+// siquiera se pide a la red: entrar y cambiar de pantalla no gasta datos.
+const DEFAULT_MAX_AGE_MS = 30000;
 
 export const OFFLINE_NEED_CONNECTION_MESSAGE =
   'Necesitas conexión a internet la primera vez para cargar estos datos. Después podrás verlos sin conexión.';
@@ -153,6 +157,27 @@ export function clearCacheForScope({ scope, storage = getDefaultStorage() }) {
   } catch {
     // ignore
   }
+  return removed;
+}
+
+// Invalida recursos concretos de un alcance (p. ej. tras sincronizar
+// una operación, los saldos guardados ya no valen). No toca el resto.
+export function invalidateCachedResources({ scope, resources, storage = getDefaultStorage() }) {
+  if (!storage || !Array.isArray(resources) || resources.length === 0) return 0;
+  const wanted = new Set(resources.map((r) => encodeURIComponent(String(r))));
+  const keys = readIndex(storage, scope);
+  let removed = 0;
+  const kept = [];
+  for (const key of keys) {
+    const parts = key.split('.');
+    // fondo.cache.v1.<user>.<org>.<recurso>.<params>
+    if (wanted.has(parts[5])) {
+      try { storage.removeItem(key); removed += 1; } catch { kept.push(key); }
+    } else {
+      kept.push(key);
+    }
+  }
+  try { writeIndex(storage, scope, kept); } catch { /* ignore */ }
   return removed;
 }
 
@@ -319,6 +344,7 @@ export async function cachedRead({
   storage = getDefaultStorage(),
   timeoutMs = DEFAULT_TIMEOUT_MS,
   forceNetwork = false,
+  maxAgeMs = DEFAULT_MAX_AGE_MS,
 }) {
   const entry = readCacheEntry({ scope, resource, params, storage });
   const offline = isNavigatorOffline();
@@ -332,19 +358,35 @@ export async function cachedRead({
   }
 
   const key = buildCacheKey({ scope, resource, params });
+
+  // Copia reciente: ni una petición. Copia vieja: se muestra ya y la
+  // red refresca en segundo plano avisando con OFFLINE_CACHE_EVENT;
+  // la pantalla que escucha recarga desde la copia ya fresca (dentro
+  // de la ventana, sin otra petición). maxAgeMs=0 = red primero
+  // (activación y panel de super admin), con copia si la red tarda.
+  if (entry && !forceNetwork && maxAgeMs > 0) {
+    const age = entry.savedAt ? Date.now() - new Date(entry.savedAt).getTime() : Infinity;
+    if (!(age >= 0 && age < maxAgeMs)) {
+      const bg = fetchFreshShared(key, fetcher, timeoutMs, resource);
+      bg.then((data) => {
+        const written = writeCacheEntry({ scope, resource, params, data, storage });
+        emitEvent(OFFLINE_CACHE_EVENT, {
+          type: 'fresh', resource, savedAt: written?.savedAt || nowIso(),
+        });
+      }).catch(() => { /* la copia sigue siendo la última buena */ });
+    }
+    reportCacheHit({ resource, savedAt: entry.savedAt });
+    return { data: entry.data, fromCache: true, savedAt: entry.savedAt };
+  }
+
   const freshPromise = fetchFreshShared(key, fetcher, timeoutMs, resource);
 
-  // Red lenta con copia guardada: mostrar la copia ya y refrescar en
-  // segundo plano (la copia se actualiza y se avisa con el evento).
   if (entry && !forceNetwork) {
     const slow = new Promise((resolve) => {
       setTimeout(() => resolve('slow'), SLOW_NETWORK_MS);
     });
     const winner = await Promise.race([
-      freshPromise.then(
-        () => 'fresh',
-        () => 'error',
-      ),
+      freshPromise.then(() => 'fresh', () => 'error'),
       slow,
     ]);
     if (winner === 'slow') {
@@ -352,14 +394,10 @@ export async function cachedRead({
         .then((data) => {
           const written = writeCacheEntry({ scope, resource, params, data, storage });
           emitEvent(OFFLINE_CACHE_EVENT, {
-            type: 'fresh',
-            resource,
-            savedAt: written?.savedAt || nowIso(),
+            type: 'fresh', resource, savedAt: written?.savedAt || nowIso(),
           });
         })
-        .catch(() => {
-          // La copia sigue siendo la última buena; nada se pierde.
-        });
+        .catch(() => {});
       reportCacheHit({ resource, savedAt: entry.savedAt });
       return { data: entry.data, fromCache: true, savedAt: entry.savedAt };
     }

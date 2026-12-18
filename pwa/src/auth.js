@@ -114,7 +114,8 @@ export async function fetchActivationState(scope) {
   return cachedReadData({
     scope: resolvedScope,
     resource: 'activationState',
-    timeoutMs: 12000,
+    timeoutMs: 8000,
+    maxAgeMs: 0,
     fetcher: async () => {
       if (!supabase) {
         const err = new Error('Sin conexión a Supabase.');
@@ -149,7 +150,8 @@ export async function listActivationCodes(scope) {
   return cachedReadData({
     scope: resolvedScope,
     resource: 'activationCodes',
-    timeoutMs: 12000,
+    timeoutMs: 8000,
+    maxAgeMs: 0,
     fetcher: async () => {
       if (!supabase) {
         const err = new Error('Sin conexión a Supabase.');
@@ -175,7 +177,8 @@ export async function listRegistrosJefe(scope) {
   return cachedReadData({
     scope: resolvedScope,
     resource: 'registrosJefe',
-    timeoutMs: 12000,
+    timeoutMs: 8000,
+    maxAgeMs: 0,
     fetcher: async () => {
       if (!supabase) {
         const err = new Error('Sin conexión a Supabase.');

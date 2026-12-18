@@ -20,6 +20,21 @@ function getSupabaseConfig() {
 
 const config = getSupabaseConfig();
 
+// Calentar la conexión con Supabase en cuanto arranca la app: con
+// mala señal, el saludo TLS/DNS hecho por adelantado ahorra el
+// primer viaje completo cuando el usuario toca algo.
+if (config && typeof document !== 'undefined') {
+  try {
+    const link = document.createElement('link');
+    link.rel = 'preconnect';
+    link.href = config.url;
+    link.crossOrigin = 'anonymous';
+    document.head.appendChild(link);
+  } catch {
+    // Sin preconnect la app funciona igual, solo un poco más lenta.
+  }
+}
+
 export const supabase = config
   ? createClient(config.url, config.anonKey, {
       auth: {

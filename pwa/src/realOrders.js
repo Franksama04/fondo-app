@@ -34,6 +34,13 @@ import { loadActiveSession } from './session.js';
 // - cancelar_orden(p_orden_id, p_motivo, p_ocurrio_en, p_device_id)
 //   Solo el jefe y solo si sigue pendiente. El motivo es obligatorio.
 //   No mueve dinero.
+// - registrar_compra_trabajador(p_id, p_operacion_id, p_vendedor_nombre,
+//   p_vendedor_telefono, p_vendedor_direccion, p_moneda_id, p_monto,
+//   p_tasa, p_nota, p_ocurrio_en)  (migración 0016)
+//   Solo TRABAJADOR y solo COMPRA autónoma: pone vendedor, moneda no
+//   CUP, monto y tasa; se ejecuta al momento en su caja (+moneda,
+//   -CUP), sin aprobación del jefe y sin comisiones. Idempotente por
+//   p_id/p_operacion_id. Sin CUP suficiente rechaza sin mover nada.
 // - solicitar_fondo(p_id, p_moneda_id, p_monto, p_nota, p_ocurrio_en)
 //   Solo trabajador. Idempotente por p_id.
 // - resolver_solicitud_fondo(p_id, p_solicitud_id, p_aprobar, p_monto,
@@ -44,7 +51,19 @@ import { loadActiveSession } from './session.js';
 // reenvía solo cuando vuelve internet. Las RPC son idempotentes por id,
 // así que reintentar nunca duplica.
 
-const READ_TIMEOUT_MS = 12000;
+const READ_TIMEOUT_MS = 8000;
+// Una operación es como un mensaje: si en 8 s no hay respuesta, queda
+// pendiente y se reintenta sola con espera creciente, sin duplicar.
+const RPC_TIMEOUT_MS = 8000;
+
+function rpcWithTimeout(builder) {
+  if (typeof AbortController === 'undefined' || !builder?.abortSignal) return builder;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), RPC_TIMEOUT_MS);
+  const signalled = builder.abortSignal(controller.signal);
+  Promise.resolve(signalled).finally(() => clearTimeout(timer)).catch(() => {});
+  return signalled;
+}
 
 function getScope(scope, session) {
   if (scope && scope.userId) return scope;
@@ -91,7 +110,7 @@ function rpcMessage(error, fallback) {
     return 'No se pudo conectar. Revisa tu conexión a internet e inténtalo de nuevo.';
   }
   if (message.includes('SALDO_INSUFICIENTE')) {
-    return 'No hay fondo suficiente en la caja del trabajador para esta orden. Pide fondo al jefe.';
+    return 'No hay fondo suficiente en tu caja para esta operación. Pide fondo al jefe.';
   }
   if (message.includes('TASA_INVALIDA')) {
     return 'La tasa de la orden debe ser mayor que 0.';
@@ -106,7 +125,10 @@ function rpcMessage(error, fallback) {
     return 'Solo el trabajador asignado a esta orden puede hacer esto.';
   }
   if (message.includes('SOLO_JEFE')) return 'Solo el jefe puede hacer esto.';
-  if (message.includes('SOLO_TRABAJADOR')) return 'Solo un trabajador puede pedir fondo.';
+  if (message.includes('SOLO_TRABAJADOR')) return 'Solo un trabajador puede hacer esto en su caja.';
+  if (message.includes('VENDEDOR_INCOMPLETO')) {
+    return 'Falta el nombre de quien te vende la moneda. El teléfono y la dirección son opcionales.';
+  }
   if (message.includes('ORDEN_NO_PENDIENTE')) return 'Esta orden ya no está pendiente.';
   if (message.includes('ORDEN_CANCELADA')) return 'Esta orden fue cancelada.';
   if (message.includes('ORDEN_NO_EXISTE')) return 'No se encontró la orden.';
@@ -154,13 +176,13 @@ export async function fetchRealOrders(session, scope) {
       let query = supabase
         .from('ordenes')
         .select(
-          'id, codigo, trabajador_id, beneficiario_nombre, beneficiario_telefono, ' +
+          'id, codigo, creada_por, trabajador_id, beneficiario_nombre, beneficiario_telefono, ' +
             'beneficiario_direccion, moneda_id, monto, tipo, tasa, equivalente_cup, nota, estado, creada_en, ' +
             'completada_en, motivo_fallo, motivo_cancelacion, operacion_id, conflicto, ' +
             'monedas(codigo)',
         )
         .order('creada_en', { ascending: false })
-        .limit(50);
+        .limit(30);
 
       if (session?.role === 'trabajador') query = query.eq('trabajador_id', session.userId);
 
@@ -334,6 +356,35 @@ export function buildCancelPayload({ ordenId, motivo, etiqueta }) {
   };
 }
 
+export function buildCompraTrabajadorPayload({
+  vendedor,
+  telefono,
+  direccion,
+  monedaId,
+  monedaCodigo,
+  montoCents,
+  tasaCents,
+  nota,
+}) {
+  return {
+    id: newUuid(),
+    operacion_id: newUuid(),
+    vendedor_nombre: String(vendedor || '').trim(),
+    vendedor_telefono: String(telefono || '').trim() || null,
+    vendedor_direccion: String(direccion || '').trim() || null,
+    moneda_id: monedaId,
+    moneda_codigo: monedaCodigo || '',
+    monto: montoCents,
+    tasa: tasaCents ? tasaCents / 100 : null,
+    equivalente_cup: tasaCents ? equivalenteCupCents(montoCents, tasaCents) : null,
+    nota: String(nota || '').trim() || null,
+    ocurrio_en: new Date().toISOString(),
+    etiqueta:
+      `Compra · ${String(vendedor || '').trim()} · ` +
+      formatOrderMoney(montoCents, monedaCodigo || ''),
+  };
+}
+
 export function buildSolicitudPayload({ monedaId, montoCents, nota, etiqueta }) {
   return {
     id: newUuid(),
@@ -359,7 +410,7 @@ export function buildResolverPayload({ solicitudId, aprobar, montoCents, respues
 
 export async function sendCreateOrderRpc(payload) {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
-  const { data, error } = await supabase.rpc('crear_orden', {
+  const { data, error } = await rpcWithTimeout(supabase.rpc('crear_orden', {
     p_id: payload.id,
     p_trabajador_id: payload.trabajador_id,
     p_beneficiario_nombre: payload.beneficiario_nombre,
@@ -372,7 +423,7 @@ export async function sendCreateOrderRpc(payload) {
     // Órdenes viejas encoladas sin tipo: la base las crea como entrega.
     p_tipo: payload.tipo || 'entrega',
     p_tasa: payload.tasa ?? null,
-  });
+  }));
   if (error) throw new Error(rpcMessage(error, 'No se pudo crear la orden.'));
   return data;
 }
@@ -384,19 +435,19 @@ export async function sendConfirmRpc(payload) {
   // PostgREST rechaza la llamada antes de ejecutar nada y se reintenta
   // con la firma de la migración 0006. La entrega queda registrada
   // igual; solo el resumen queda como comprobante local.
-  let { data, error } = await supabase.rpc('confirmar_entrega_orden', {
+  let { data, error } = await rpcWithTimeout(supabase.rpc('confirmar_entrega_orden', {
     p_id: payload.id,
     p_orden_id: payload.orden_id,
     p_ocurrio_en: payload.ocurrio_en,
     p_resumen: payload.resumen || null,
-  });
+  }));
 
   if (error && isUnknownResumenParam(error)) {
-    ({ data, error } = await supabase.rpc('confirmar_entrega_orden', {
+    ({ data, error } = await rpcWithTimeout(supabase.rpc('confirmar_entrega_orden', {
       p_id: payload.id,
       p_orden_id: payload.orden_id,
       p_ocurrio_en: payload.ocurrio_en,
-    }));
+    })));
   }
 
   if (error) throw new Error(rpcMessage(error, 'No se pudo confirmar la entrega.'));
@@ -415,74 +466,85 @@ function isUnknownResumenParam(error) {
 
 export async function sendFailRpc(payload) {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
-  const { data, error } = await supabase.rpc('marcar_orden_fallida', {
+  const { data, error } = await rpcWithTimeout(supabase.rpc('marcar_orden_fallida', {
     p_orden_id: payload.orden_id,
     p_motivo: payload.motivo,
     p_ocurrio_en: payload.ocurrio_en,
-  });
+  }));
   if (error) throw new Error(rpcMessage(error, 'No se pudo marcar "No se pudo".'));
   return data;
 }
 
 export async function sendCancelRpc(payload) {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
-  const { data, error } = await supabase.rpc('cancelar_orden', {
+  const { data, error } = await rpcWithTimeout(supabase.rpc('cancelar_orden', {
     p_orden_id: payload.orden_id,
     p_motivo: payload.motivo,
     p_ocurrio_en: payload.ocurrio_en,
-  });
+  }));
   if (error) throw new Error(rpcMessage(error, 'No se pudo cancelar la orden.'));
+  return data;
+}
+
+export async function sendCompraTrabajadorRpc(payload) {
+  if (!supabase) throw new Error('Sin conexión a Supabase.');
+  const { data, error } = await rpcWithTimeout(supabase.rpc('registrar_compra_trabajador', {
+    p_id: payload.id,
+    p_operacion_id: payload.operacion_id,
+    p_vendedor_nombre: payload.vendedor_nombre,
+    p_vendedor_telefono: payload.vendedor_telefono,
+    p_vendedor_direccion: payload.vendedor_direccion,
+    p_moneda_id: payload.moneda_id,
+    p_monto: payload.monto,
+    p_tasa: payload.tasa,
+    p_nota: payload.nota,
+    p_ocurrio_en: payload.ocurrio_en,
+  }));
+  if (error) throw new Error(rpcMessage(error, 'No se pudo registrar la compra.'));
   return data;
 }
 
 export async function sendSolicitudRpc(payload) {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
-  const { data, error } = await supabase.rpc('solicitar_fondo', {
+  const { data, error } = await rpcWithTimeout(supabase.rpc('solicitar_fondo', {
     p_id: payload.id,
     p_moneda_id: payload.moneda_id,
     p_monto: payload.monto,
     p_nota: payload.nota,
     p_ocurrio_en: payload.ocurrio_en,
-  });
+  }));
   if (error) throw new Error(rpcMessage(error, 'No se pudo solicitar fondo.'));
   return data;
 }
 
 export async function sendResolverRpc(payload) {
   if (!supabase) throw new Error('Sin conexión a Supabase.');
-  const { data, error } = await supabase.rpc('resolver_solicitud_fondo', {
+  const { data, error } = await rpcWithTimeout(supabase.rpc('resolver_solicitud_fondo', {
     p_id: payload.id,
     p_solicitud_id: payload.solicitud_id,
     p_aprobar: payload.aprobar,
     p_monto: payload.monto,
     p_respuesta: payload.respuesta,
     p_ocurrio_en: payload.ocurrio_en,
-  });
+  }));
   if (error) throw new Error(rpcMessage(error, 'No se pudo resolver la solicitud.'));
   return data;
 }
 
-// Envía ahora si hay conexión; si no, lo deja en la cola. Devuelve
-// { enviado: true, resultado } o { enviado: false, pendiente: true }.
-// Un error de negocio (fondo insuficiente, orden ya no pendiente) NO se
-// encola: no tiene sentido reintentarlo tal cual.
+// Local-first, como mandar un mensaje: la acción se guarda PRIMERO en
+// la cola del teléfono y la pantalla responde al instante; la red va
+// detrás (sincronización automática) con reintentos y espera creciente.
+// Las RPC son idempotentes por id, así que reintentar nunca duplica.
+// Si el servidor rechaza por negocio (p. ej. sin fondo), el pendiente
+// queda visible con su error en Sincronización, sin mover dinero.
+// Solo si no se pudo guardar en el equipo se intenta envío directo.
 async function submitWithQueue(type, payload, sendRpc) {
-  if (!isOnline()) {
-    const item = enqueueSyncItem(type, payload);
-    if (!item) throw new Error('No se pudo guardar el pendiente en este dispositivo.');
-    return { enviado: false, pendiente: true, payload };
+  const item = enqueueSyncItem(type, payload);
+  if (item) {
+    return { enviado: false, pendiente: true, optimista: true, payload };
   }
-
-  try {
-    const resultado = await sendRpc(payload);
-    return { enviado: true, pendiente: false, resultado, payload };
-  } catch (error) {
-    if (isNetworkError(error)) {
-      const item = enqueueSyncItem(type, payload);
-      if (item) return { enviado: false, pendiente: true, payload };
-    }
-    throw error;
-  }
+  const resultado = await sendRpc(payload);
+  return { enviado: true, pendiente: false, resultado, payload };
 }
 
 export function submitCreateOrder(payload) {
@@ -499,6 +561,10 @@ export function submitFailOrder(payload) {
 
 export function submitCancelOrder(payload) {
   return submitWithQueue('orden_cancelar', payload, sendCancelRpc);
+}
+
+export function submitCompraTrabajador(payload) {
+  return submitWithQueue('compra_trabajador', payload, sendCompraTrabajadorRpc);
 }
 
 export function submitSolicitudFondo(payload) {
@@ -523,6 +589,8 @@ export async function replayPendingOrderItem(item) {
       return sendFailRpc(item.data);
     case 'orden_cancelar':
       return sendCancelRpc(item.data);
+    case 'compra_trabajador':
+      return sendCompraTrabajadorRpc(item.data);
     case 'solicitud_fondo':
       return sendSolicitudRpc(item.data);
     case 'resolver_fondo':
@@ -562,4 +630,55 @@ export function loadDeliveryReceipts() {
   } catch {
     return {};
   }
+}
+
+// Saldos optimistas: lo que ya se hizo en el teléfono pero aún viaja
+// en la cola se refleja AL INSTANTE en la caja mostrada, como el
+// mensaje que ya salió de tu pantalla aunque la red vaya detrás.
+// Cuando el servidor confirma, la copia fresca ya trae el efecto y
+// el pendiente desaparece de la cola: nunca se cuenta dos veces.
+export function applyPendingBalanceEffects(balances, queue, orders, userId) {
+  const rows = (balances || []).map((b) => ({ ...b }));
+  const byKey = new Map(rows.map((b) => [`${b.trabajador_id}|${b.moneda_codigo}`, b]));
+  function adjust(trabajadorId, monedaCodigo, delta) {
+    if (!trabajadorId || !monedaCodigo || !delta) return;
+    const key = `${trabajadorId}|${monedaCodigo}`;
+    let row = byKey.get(key);
+    if (!row) {
+      row = {
+        cuenta_id: `pendiente-${key}`,
+        tipo: 'trabajador',
+        trabajador_id: trabajadorId,
+        moneda_codigo: monedaCodigo,
+        nombre: 'Trabajador',
+        saldo: 0,
+      };
+      byKey.set(key, row);
+      rows.push(row);
+    }
+    row.saldo = Number(row.saldo || 0) + delta;
+  }
+
+  for (const item of queue || []) {
+    if (item.status !== 'pendiente') continue;
+    const d = item.data || {};
+    if (item.type === 'compra_trabajador') {
+      adjust(userId, d.moneda_codigo, Number(d.monto || 0));
+      adjust(userId, 'CUP', -Number(d.equivalente_cup || 0));
+    } else if (item.type === 'orden_confirmar') {
+      const order = (orders || []).find((o) => o.id === d.orden_id);
+      if (!order || order.estado !== 'pendiente') continue;
+      const codigo = order.monedas?.codigo || order.monedas?.[0]?.codigo || '';
+      if (order.tipo === 'venta') {
+        adjust(order.trabajador_id, codigo, -Number(order.monto || 0));
+        adjust(order.trabajador_id, 'CUP', Number(order.equivalente_cup || 0));
+      } else if (order.tipo === 'compra') {
+        adjust(order.trabajador_id, codigo, Number(order.monto || 0));
+        adjust(order.trabajador_id, 'CUP', -Number(order.equivalente_cup || 0));
+      } else {
+        adjust(order.trabajador_id, codigo, -Number(order.monto || 0));
+      }
+    }
+  }
+  return rows;
 }

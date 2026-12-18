@@ -25,8 +25,10 @@ const {
   parseTasaToCents,
   equivalenteCupCents,
   buildCreateOrderPayload,
+  buildCompraTrabajadorPayload,
+  applyPendingBalanceEffects,
 } = await import('./realOrders.js');
-const { enqueueSyncItem, loadSyncQueue, SYNC_QUEUE_EVENT } = await import(
+const { enqueueSyncItem, loadSyncQueue, SYNC_QUEUE_EVENT, retryDelayMs } = await import(
   './syncQueue.js'
 );
 const { cachedRead, writeCacheEntry } = await import('./offlineCache.js');
@@ -121,4 +123,48 @@ test('red lenta con copia: devuelve la copia sin esperar a la red', async () => 
   assert.equal(result.fromCache, true);
   assert.deepEqual(result.data, [{ id: 'copia' }]);
   assert.ok(elapsed < 6000, `tardó ${elapsed}ms, debía cortar a los ~2,5s`);
+});
+
+test('compra autónoma del trabajador: 500 EUR a 1000 = 500.000 CUP', () => {
+  const payload = buildCompraTrabajadorPayload({
+    vendedor: '  Vendedor Prueba  ',
+    monedaId: 'eur',
+    monedaCodigo: 'EUR',
+    montoCents: 50000,
+    tasaCents: parseTasaToCents('1000'),
+  });
+  assert.equal(payload.vendedor_nombre, 'Vendedor Prueba');
+  assert.equal(payload.vendedor_telefono, null);
+  assert.equal(payload.monto, 50000);
+  assert.equal(payload.tasa, 1000);
+  assert.equal(payload.equivalente_cup, 50000000);
+  assert.ok(payload.id && payload.operacion_id && payload.id !== payload.operacion_id);
+  const item = enqueueSyncItem('compra_trabajador', payload);
+  assert.ok(item);
+  const again = enqueueSyncItem('compra_trabajador', payload);
+  assert.equal(again.id, item.id);
+});
+
+test('saldos optimistas: compra pendiente se refleja al instante sin duplicar', () => {
+  const balances = [
+    { cuenta_id: 'c1', tipo: 'trabajador', trabajador_id: 'w1', moneda_codigo: 'CUP', nombre: 'W', saldo: 60000000 },
+    { cuenta_id: 'c2', tipo: 'trabajador', trabajador_id: 'w1', moneda_codigo: 'EUR', nombre: 'W', saldo: 0 },
+  ];
+  const queue = [{
+    type: 'compra_trabajador', status: 'pendiente',
+    data: { monto: 50000, equivalente_cup: 50000000, moneda_codigo: 'EUR' },
+  }];
+  const out = applyPendingBalanceEffects(balances, queue, [], 'w1');
+  assert.equal(out.find((b) => b.moneda_codigo === 'EUR').saldo, 50000);
+  assert.equal(out.find((b) => b.moneda_codigo === 'CUP').saldo, 10000000);
+  // Ya sincronizada (fuera de pendientes): no se vuelve a contar.
+  const done = applyPendingBalanceEffects(balances, [{ ...queue[0], status: 'sincronizado' }], [], 'w1');
+  assert.equal(done.find((b) => b.moneda_codigo === 'EUR').saldo, 0);
+});
+
+test('reintentos con espera creciente y tope de 60 s', () => {
+  assert.equal(retryDelayMs(1), 5000);
+  assert.equal(retryDelayMs(2), 10000);
+  assert.equal(retryDelayMs(3), 20000);
+  assert.equal(retryDelayMs(10), 60000);
 });

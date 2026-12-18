@@ -135,7 +135,7 @@ export default function Sync({ onBack }) {
     setMessage('');
 
     try {
-      const result = await syncPendingItems();
+      const result = await syncPendingItems({ force: true });
       setQueue(result.queue);
       setMessage(result.message);
     } catch {

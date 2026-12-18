@@ -1,13 +1,19 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import Login from './Login.jsx';
-import Orders from './Orders.jsx';
-import Workers from './Workers.jsx';
-import Historial from './Historial.jsx';
-import Sync from './Sync.jsx';
 import RealSummary from './RealSummary.jsx';
-import Caja from './Caja.jsx';
+
+// Pantallas bajo demanda: el arranque solo trae login y panel. Cada
+// pantalla pesada (Órdenes, Historial, super admin…) viaja en su
+// propio archivo y el service worker la guarda tras la primera vez,
+// así con mala señal la app abre ligera y luego trabaja de la copia.
+const Orders = lazy(() => import('./Orders.jsx'));
+const CompraTrabajador = lazy(() => import('./CompraTrabajador.jsx'));
+const Workers = lazy(() => import('./Workers.jsx'));
+const Historial = lazy(() => import('./Historial.jsx'));
+const Sync = lazy(() => import('./Sync.jsx'));
+const Caja = lazy(() => import('./Caja.jsx'));
+const SuperAdminPanel = lazy(() => import('./SuperAdminPanel.jsx'));
 import ActivationGate from './ActivationGate.jsx';
-import SuperAdminPanel from './SuperAdminPanel.jsx';
 import OfflineBanner from './OfflineBanner.jsx';
 import { clearSession, createRealSession, loadActiveSession, getSessionScope } from './session.js';
 import { fetchActivationState, isPlatformAdmin, signOutReal } from './auth.js';
@@ -15,9 +21,8 @@ import { supabase } from './supabase.js';
 import { syncPendingItems } from './sync.js';
 import { countPendingItems, loadSyncQueue, SYNC_QUEUE_EVENT } from './syncQueue.js';
 import { useOnlineStatus } from './useOnline.js';
-import { clearCacheForScope, reportOfflineStatus, isNetworkError } from './offlineCache.js';
+import { clearCacheForScope, invalidateCachedResources, reportOfflineStatus, isNetworkError } from './offlineCache.js';
 import { fetchBalances, fetchMonedas } from './realData.js';
-import { fetchRealOrders, fetchSolicitudes, fetchRealWorkers } from './realOrders.js';
 
 function QuickAction({ title, detail, onClick, primary }) {
   return (
@@ -38,6 +43,7 @@ function Welcome({
   pendingCount,
   onLogout,
   onOpenOrders,
+  onOpenCompra,
   onOpenWorkers,
   onOpenHistorial,
   onOpenSync,
@@ -146,6 +152,11 @@ function Welcome({
           <>
             <QuickAction
               primary
+              title="Comprar moneda"
+              detail="Compra divisa por tu cuenta, con tu tasa"
+              onClick={onOpenCompra}
+            />
+            <QuickAction
               title="Mis órdenes"
               detail="Confirmar compra, venta o entrega, o «No se pudo»"
               onClick={onOpenOrders}
@@ -196,32 +207,28 @@ export default function App() {
     reportOfflineStatus({ pendingCount, offline: !online });
   }, [pendingCount, online]);
 
-  // Precarga de datos principales (calienta cache) para uso offline.
+  // Precarga mínima en paralelo: solo monedas y saldos, que es lo que
+  // el panel muestra. Órdenes, solicitudes y trabajadores se piden al
+  // abrir su pantalla y quedan en copia local; precargarlos todos al
+  // entrar gastaba datos y tiempo con mala señal sin que se vieran.
   useEffect(() => {
     if (!online || !session || session.kind !== 'real') return undefined;
-    let active = true;
     const scope = getSessionScope(session);
-    const tasks = [
-      () => fetchMonedas(scope),
-      () => fetchBalances(scope),
-      () => fetchRealOrders(session, scope),
-      () => fetchSolicitudes(session, scope),
-    ];
-    if (session.role === 'jefe') {
-      tasks.push(() => fetchRealWorkers(session, scope));
+    Promise.allSettled([fetchMonedas(scope), fetchBalances(scope)]);
+    // Con buena conexión y en reposo, dejar listas las pantallas más
+    // usadas para que abrirlas no espere red. Con datos móviles lentos
+    // o ahorro de datos no se precarga nada.
+    const conn = typeof navigator !== 'undefined' ? navigator.connection : null;
+    const buenaRed = !conn || (!conn.saveData && !/2g|3g/.test(conn.effectiveType || ''));
+    let idleId;
+    if (buenaRed && typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      idleId = window.requestIdleCallback(() => {
+        import('./Orders.jsx').catch(() => {});
+        if (session.role === 'trabajador') import('./CompraTrabajador.jsx').catch(() => {});
+      }, { timeout: 4000 });
     }
-    (async () => {
-      for (const task of tasks) {
-        if (!active) return;
-        try {
-          await task();
-        } catch {
-          // Precarga silenciosa: no bloquear la app.
-        }
-      }
-    })();
     return () => {
-      active = false;
+      if (idleId && 'cancelIdleCallback' in window) window.cancelIdleCallback(idleId);
     };
   }, [online, session?.userId, session?.role, session?.orgId]);
 
@@ -242,6 +249,15 @@ export default function App() {
       }
       try {
         const result = await syncPendingItems();
+        if (result.synced > 0 && session?.userId) {
+          // Lo sincronizado ya movió dinero en el servidor: las copias
+          // de saldos/órdenes/historial se invalidan para traer lo
+          // nuevo en la próxima lectura, sin recargar todo ahora.
+          invalidateCachedResources({
+            scope: getSessionScope(session),
+            resources: ['balances', 'orders', 'solicitudes', 'workerOrders', 'historial-jefe'],
+          });
+        }
         if (active) {
           setPendingCount(countPendingItems(result.queue));
           reportOfflineStatus({
@@ -362,12 +378,16 @@ export default function App() {
       {session && <OfflineBanner />}
       {!session ? (
         <Login onLogin={handleLogin} />
-      ) : view === 'workers' ? (
+      ) : (
+        <Suspense fallback={<p className="hint">Abriendo…</p>}>
+          {view === 'workers' ? (
         <Workers session={session} onBack={() => setView('welcome')} />
       ) : view === 'caja' ? (
         <Caja focus={cajaFocus} onBack={() => setView('welcome')} />
       ) : view === 'orders' ? (
         <Orders session={session} onBack={() => setView('welcome')} />
+      ) : view === 'compra' ? (
+        <CompraTrabajador session={session} onBack={() => setView('welcome')} />
       ) : view === 'historial' ? (<Historial session={session} online={online} onBack={() => setView('welcome')} />) : view === 'sync' ? (
         <Sync onBack={() => setView('welcome')} />
       ) : view === 'superadmin' ? (
@@ -379,11 +399,14 @@ export default function App() {
           pendingCount={pendingCount}
           onLogout={handleLogout}
           onOpenOrders={() => setView('orders')}
+          onOpenCompra={() => setView('compra')}
           onOpenWorkers={() => setView('workers')} onOpenHistorial={() => setView('historial')}
           onOpenSync={() => setView('sync')}
           onOpenCaja={(focus) => { setCajaFocus(focus || ''); setView('caja'); }}
           onOpenSuperAdmin={() => setView('superadmin')}
         />
+          )}
+        </Suspense>
       )}
     </main>
   );

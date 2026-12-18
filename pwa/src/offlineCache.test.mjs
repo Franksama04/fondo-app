@@ -7,6 +7,7 @@ import {
   readCacheEntry,
   writeCacheEntry,
   OFFLINE_NEED_CONNECTION_MESSAGE,
+  invalidateCachedResources,
 } from './offlineCache.js';
 
 function createMemoryStorage() {
@@ -92,7 +93,7 @@ test('fallo de red devuelve la última copia buena con fecha', async () => {
   assert.equal(result.savedAt, first.savedAt);
 });
 
-test('error real del servidor no se enmascara con la copia', async () => {
+test('red primero (maxAgeMs 0): error real del servidor no se enmascara con la copia', async () => {
   const storage = createMemoryStorage();
   await cachedRead({
     scope: scopeA,
@@ -108,6 +109,7 @@ test('error real del servidor no se enmascara con la copia', async () => {
         scope: scopeA,
         resource: 'orders',
         params: {},
+        maxAgeMs: 0,
         fetcher: async () => {
           const err = new Error('permiso denegado por RLS');
           err.code = '42501';
@@ -193,4 +195,46 @@ test('writeCacheEntry guarda estructura versionada con fecha', () => {
   assert.ok(written.savedAt);
   const entry = readCacheEntry({ scope: scopeA, resource: 'monedas', params: {}, storage });
   assert.deepEqual(entry.data, [{ id: 1 }]);
+});
+
+test('copia reciente: cero peticiones; copia vieja: inmediata y refresca detrás', async () => {
+  const storage = createMemoryStorage();
+  writeCacheEntry({ scope: scopeA, resource: 'balances', params: {}, data: [{ saldo: 1 }], storage });
+  let calls = 0;
+  const recent = await cachedRead({
+    scope: scopeA, resource: 'balances', params: {}, storage,
+    fetcher: async () => { calls += 1; return [{ saldo: 2 }]; },
+  });
+  assert.equal(recent.fromCache, true);
+  assert.equal(calls, 0);
+
+  // Envejecer la copia a mano y comprobar respuesta inmediata + refresco.
+  const key = buildCacheKey({ scope: scopeA, resource: 'balances', params: {} });
+  const entry = JSON.parse(storage.getItem(key));
+  entry.savedAt = new Date(Date.now() - 60000).toISOString();
+  storage.setItem(key, JSON.stringify(entry));
+  const started = Date.now();
+  const stale = await cachedRead({
+    scope: scopeA, resource: 'balances', params: {}, storage,
+    fetcher: () => new Promise((resolve) => setTimeout(() => resolve([{ saldo: 3 }]), 300)),
+  });
+  assert.equal(stale.fromCache, true);
+  assert.deepEqual(stale.data, [{ saldo: 1 }]);
+  assert.ok(Date.now() - started < 200, 'debía responder al instante con la copia');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.deepEqual(
+    readCacheEntry({ scope: scopeA, resource: 'balances', params: {}, storage }).data,
+    [{ saldo: 3 }],
+  );
+});
+
+test('invalidateCachedResources borra solo los recursos pedidos', () => {
+  const storage = createMemoryStorage();
+  writeCacheEntry({ scope: scopeA, resource: 'balances', params: {}, data: [1], storage });
+  writeCacheEntry({ scope: scopeA, resource: 'orders', params: { role: 'jefe' }, data: [2], storage });
+  writeCacheEntry({ scope: scopeA, resource: 'monedas', params: {}, data: [3], storage });
+  const removed = invalidateCachedResources({ scope: scopeA, resources: ['balances', 'orders'], storage });
+  assert.equal(removed, 2);
+  assert.equal(readCacheEntry({ scope: scopeA, resource: 'balances', params: {}, storage }), null);
+  assert.ok(readCacheEntry({ scope: scopeA, resource: 'monedas', params: {}, storage }));
 });

@@ -19,6 +19,7 @@ const SYNC_TYPES = [
   'orden_confirmar',
   'orden_fallida',
   'orden_cancelar',
+  'compra_trabajador',
   'solicitud_fondo',
   'resolver_fondo',
   'arqueo',
@@ -61,6 +62,8 @@ function isQueueItem(value) {
     Number.isSafeInteger(value.attempts) &&
     value.attempts >= 0 &&
     (value.error === null || typeof value.error === 'string') &&
+    (value.nextAttemptAt === undefined || value.nextAttemptAt === null ||
+      typeof value.nextAttemptAt === 'string') &&
     (value.syncedAt === null || typeof value.syncedAt === 'string')
   );
 }
@@ -81,7 +84,14 @@ export function loadSyncQueue() {
 
 function saveSyncQueue(queue) {
   try {
-    localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(queue));
+    // La cola no crece sin fin en el teléfono: se conservan los 20
+    // sincronizados más recientes como comprobante; los pendientes y
+    // con error nunca se podan.
+    const synced = queue.filter((i) => i.status === SYNC_STATUS.SYNCED);
+    const keep = synced.length > 20
+      ? queue.filter((i) => i.status !== SYNC_STATUS.SYNCED || synced.slice(-20).includes(i))
+      : queue;
+    localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(keep));
     return true;
   } catch {
     return false;
@@ -111,6 +121,7 @@ export function enqueueSyncItem(type, data) {
     status: SYNC_STATUS.PENDING,
     attempts: 0,
     error: null,
+    nextAttemptAt: null,
     createdAt: timestamp,
     updatedAt: timestamp,
     syncedAt: null,
@@ -151,8 +162,16 @@ export function markItemSynced(itemId) {
   return updateItem(itemId, {
     status: SYNC_STATUS.SYNCED,
     error: null,
+    nextAttemptAt: null,
     syncedAt: nowIso(),
   });
+}
+
+// Espera creciente entre reintentos: 5 s, 10 s, 20 s, 40 s y tope 60 s.
+// Con mala señal no se martilla la red ni se gasta batería/datos; el
+// botón de reintento de Sincronización fuerza el envío al momento.
+export function retryDelayMs(attempts) {
+  return Math.min(60000, 5000 * 2 ** Math.max(0, attempts - 1));
 }
 
 // Un fallo de red o del servidor no borra nada: el ítem sigue pendiente y
@@ -167,6 +186,7 @@ export function markItemPendingWithError(itemId, message) {
     status: SYNC_STATUS.PENDING,
     error,
     attempts,
+    nextAttemptAt: new Date(Date.now() + retryDelayMs(attempts)).toISOString(),
     syncedAt: null,
   });
 }

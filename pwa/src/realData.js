@@ -2,7 +2,7 @@ import { supabase } from './supabase.js';
 import { cachedReadData, isNetworkError } from './offlineCache.js';
 import { loadActiveSession } from './session.js';
 
-const READ_TIMEOUT_MS = 12000;
+const READ_TIMEOUT_MS = 8000;
 
 function getScope(scope) {
   if (scope && scope.userId) return scope;
@@ -35,7 +35,7 @@ export async function fetchBalances(scope) {
       requireSupabase();
       const { data, error } = await supabase
         .from('v_saldos_cuenta')
-        .select('cuenta_id, org_id, tipo, trabajador_id, moneda_codigo, nombre, saldo')
+        .select('cuenta_id, tipo, trabajador_id, moneda_codigo, nombre, saldo')
         .order('tipo', { ascending: true })
         .order('moneda_codigo', { ascending: true });
 
@@ -80,7 +80,7 @@ export async function fetchWorkerOrders(userId, scope) {
           'id, codigo, beneficiario_nombre, beneficiario_telefono, monto, tipo, tasa, equivalente_cup, estado, creada_en, moneda_id, monedas(codigo)',
         )
         .order('creada_en', { ascending: false })
-        .limit(20);
+        .limit(15);
 
       if (userId) query = query.eq('trabajador_id', userId);
 

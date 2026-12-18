@@ -22,7 +22,7 @@ export const PERIODOS_HISTORIAL = [
   { valor: 'todo', etiqueta: 'Todo' },
 ];
 
-export const LIMITE_PAGINA = 50;
+export const LIMITE_PAGINA = 30;
 
 // Inicio del periodo en la hora del teléfono, como instante ISO.
 export function desdePeriodo(periodo, ahora = new Date()) {
@@ -127,7 +127,7 @@ export function cargarTrabajadoresHistorial(session) {
     fetcher: async () => {
       const { data, error } = await supabase
         .from('perfiles')
-        .select('id,nombre,rol,estado')
+        .select('id,nombre')
         .eq('org_id', session.orgId)
         .eq('rol', 'trabajador')
         .order('nombre');

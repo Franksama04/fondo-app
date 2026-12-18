@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { fetchBalances, fetchWorkerOrders } from './realData.js';
-import { ORDER_TYPE_LABELS, formatOrderMoney, formatTasa } from './realOrders.js';
+import { ORDER_TYPE_LABELS, formatOrderMoney, formatTasa, applyPendingBalanceEffects } from './realOrders.js';
+import { loadSyncQueue } from './syncQueue.js';
+import { OFFLINE_CACHE_EVENT } from './offlineCache.js';
 
 const moneyFormatter = new Intl.NumberFormat('es-ES', {
   minimumFractionDigits: 2,
@@ -67,7 +69,7 @@ export default function RealSummary({ session }) {
         }
 
         if (!active) return;
-        setState({ loading: false, error: '', balances, orders });
+        setState({ loading: false, error: '', balances: applyPendingBalanceEffects(balances, loadSyncQueue(), orders, session.userId), orders });
       } catch (error) {
         if (!active) return;
         setState({
@@ -86,10 +88,14 @@ export default function RealSummary({ session }) {
       load();
     }
     window.addEventListener('online', handleOnline);
+    // La copia se refrescó en segundo plano: recargar desde ella
+    // (dentro de la ventana de caché no cuesta otra petición).
+    window.addEventListener(OFFLINE_CACHE_EVENT, handleOnline);
 
     return () => {
       active = false;
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener(OFFLINE_CACHE_EVENT, handleOnline);
     };
   }, [session.userId, session.role, session.orgId]);
 
