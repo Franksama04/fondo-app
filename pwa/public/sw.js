@@ -1,4 +1,4 @@
-const CACHE = 'fondo-shell-v18';
+const CACHE = 'fondo-shell-v19';
 const BASE = '/fondo-app/';
 const SHELL = [
   BASE,
@@ -73,20 +73,6 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       });
-    })
-  );
-});
-          }
-          return response;
-        })
-        .catch(() => cached);
-
-      // Cache-first para shell, pero actualiza en segundo plano.
-      if (cached) {
-        event.waitUntil(network.catch(() => null));
-        return cached;
-      }
-      return network;
     })
   );
 });
