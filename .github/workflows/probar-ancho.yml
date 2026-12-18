@@ -1,0 +1,49 @@
+name: "Probar ancho de teléfono, red lenta y sin conexión"
+
+# Contra la app publicada, sin credenciales ni datos: pantallas de
+# entrada en 320/360/390/430px sin desbordamiento, carga con red
+# estrangulada y reapertura sin conexión desde la shell cacheada.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ancho:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: pwa/package-lock.json
+
+      - name: Instalar Playwright y Chromium
+        working-directory: pwa
+        run: |
+          npm install
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Probar ancho, red lenta y sin conexión
+        working-directory: pwa
+        env:
+          APP_URL: https://franksama04.github.io/fondo-app/
+        run: node tests/ancho-telefono.e2e.mjs
+
+      - name: Subir capturas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ancho-telefono
+          path: pwa/test-results/
+          if-no-files-found: ignore
