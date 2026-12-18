@@ -2,28 +2,25 @@ import { supabase } from './supabase.js';
 import { cachedRead } from './offlineCache.js';
 import { loadRealSession } from './session.js';
 
-// Caja de los trabajadores (Supabase, solo jefe). No hay caja central
-// ni apartado de tasas: el jefe asigna dinero directo a la caja de
-// cada trabajador (asignar_fondo) y lo recoge desasignando
-// (desasignar_fondo), que es el cierre manual. La tasa de cada compra
-// o venta va escrita en la propia orden. Los saldos NUNCA se editan
-// directo: cada asignación o desasignación es un movimiento en el libro.
-// Montos en centavos (minor units): 100 = 1.00 en la moneda.
-function newUuid() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
+// Caja del trabajador (Supabase, jefe y trabajador). El jefe asigna dinero
+// a la caja de un trabajador con asignar_fondo; la caja del trabajador baja
+// sola cuando compra y sube cuando vende; el jefe desasigna (recoge) lo que
+// sobra. Los saldos NUNCA se editan directo: cada movimiento es una fila en
+// caja_movimientos escrita por la RPC (migración 0010).
+//
+// A diferencia de las órdenes (que se encolan sin conexión), asignar y
+// desasignar son acciones del jefe y EXIGEN conexión: mueven dinero entre
+// cajas y la RPC comprueba el saldo real en el servidor. Sin red se avisa
+// y no se encola nada (nada de saldos fantasma).
 
+// Convierte "120,50" o "120.50" a centavos (12050). null si no es un monto
+// válido mayor que cero (máximo 2 decimales, sin separadores de miles).
 export function parseMoneyToCents(input) {
-  const normalized = String(input ?? '')
-    .trim()
-    .replace(',', '.');
-  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
-  const [wholePart, fractionPart = ''] = normalized.split('.');
-  const cents = Number(wholePart) * 100 + Number(fractionPart.padEnd(2, '0'));
-  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+  const texto = String(input ?? '').trim().replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(texto)) return null;
+  const [entero, decimales = ''] = texto.split('.');
+  const centavos = Number(entero) * 100 + Number(decimales.padEnd(2, '0'));
+  return centavos > 0 ? centavos : null;
 }
 
 function rpcMessage(error, fallback) {
@@ -33,7 +30,7 @@ function rpcMessage(error, fallback) {
   }
   if (message.includes('MONTO_INVALIDO')) return 'El monto debe ser mayor que 0.';
   if (message.includes('MONEDA_NO_EXISTE')) return 'Esa moneda no existe en tu fondo.';
-  if (message.includes('SOLO_JEFE')) return 'Solo el jefe puede hacer esto.';
+  if (message.includes('SOLO_JEFE')) return 'Solo el jefe puede asignar o desasignar dinero.';
   if (message.includes('NO_ACTIVADO')) {
     return 'Tu cuenta está en modo lectura: activa tu fondo con el código de activación para poder usarla.';
   }
@@ -51,6 +48,7 @@ async function pedirTrabajadoresCaja(orgId) {
   return data || [];
 }
 
+// Trabajadores del fondo del jefe (para elegir a quién asignar).
 // Antes: 3 peticiones en cadena (getUser + perfil + trabajadores).
 // Ahora el org_id sale de la sesión guardada en el teléfono y queda
 // 1 sola petición, con la última copia local para abrir sin conexión
@@ -77,27 +75,28 @@ export async function cargarTrabajadoresCaja() {
   return pedirTrabajadoresCaja(perfil.org_id);
 }
 
-export async function asignarFondo({ trabajadorId, moneda, montoCentavos, nota, idempotencyKey }) {
+// Asignar dinero a la caja del trabajador (id = clave de idempotencia que
+// genera el cliente; reenviar el mismo id no duplica el movimiento).
+export async function asignarDineroTrabajador({ id, trabajadorId, monedaId, montoCentavos }) {
   if (!supabase) throw new Error('La conexión con el fondo no está configurada.');
   const { data, error } = await supabase.rpc('asignar_fondo', {
+    p_id: id,
     p_trabajador_id: trabajadorId,
-    p_moneda: moneda,
-    p_monto_centavos: montoCentavos,
-    p_nota: nota?.trim() ? nota.trim() : null,
-    p_idempotency_key: idempotencyKey || newUuid(),
+    p_moneda_id: monedaId,
+    p_monto: montoCentavos,
   });
   if (error) throw new Error(rpcMessage(error, 'No se pudo asignar el dinero.'));
   return data;
 }
 
-export async function desasignarFondo({ trabajadorId, moneda, montoCentavos, nota, idempotencyKey }) {
+// Desasignar (recoger) dinero de la caja del trabajador.
+export async function desasignarDineroTrabajador({ id, trabajadorId, monedaId, montoCentavos }) {
   if (!supabase) throw new Error('La conexión con el fondo no está configurada.');
   const { data, error } = await supabase.rpc('desasignar_fondo', {
+    p_id: id,
     p_trabajador_id: trabajadorId,
-    p_moneda: moneda,
-    p_monto_centavos: montoCentavos,
-    p_nota: nota?.trim() ? nota.trim() : null,
-    p_idempotency_key: idempotencyKey || newUuid(),
+    p_moneda_id: monedaId,
+    p_monto: montoCentavos,
   });
   if (error) throw new Error(rpcMessage(error, 'No se pudo desasignar el dinero.'));
   return data;
