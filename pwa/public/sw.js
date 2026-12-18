@@ -1,4 +1,4 @@
-const CACHE = 'fondo-shell-v17';
+const CACHE = 'fondo-shell-v18';
 const BASE = '/fondo-app/';
 const SHELL = [
   BASE,
@@ -46,43 +46,36 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
-    // Arranque instantáneo con y sin conexión: se sirve la shell
-    // guardada al momento y se actualiza en segundo plano. Una versión
-    // nueva entra con el service worker nuevo (caché versionada) y se
-    // ve al reabrir la app.
+    // Arranque instantáneo: la shell guardada se sirve sin tocar la
+    // red. Una versión nueva llega con su service worker nuevo
+    // (caché versionada) y se ve al reabrir la app; re-descargar la
+    // shell en cada apertura solo gastaba datos con mala señal.
     event.respondWith(
-      caches.match(`${BASE}index.html`).then((cached) => {
-        const network = fetch(request)
-          .then((response) => {
-            if (response && response.ok) {
-              const copy = response.clone();
-              caches
-                .open(CACHE)
-                .then((cache) => cache.put(`${BASE}index.html`, copy))
-                .catch(() => {});
-            }
-            return response;
-          })
-          .catch(() => cached || caches.match(BASE));
-        if (cached) {
-          event.waitUntil(network.catch(() => null));
-          return cached;
-        }
-        return network;
-      })
+      caches.match(`${BASE}index.html`).then(
+        (cached) => cached || fetch(request).catch(() => caches.match(BASE))
+      )
     );
     return;
   }
 
   if (!isShellAsset(url)) return;
 
+  // Assets versionados por la caché del service worker: cache-first
+  // SIN revalidar en segundo plano. Antes cada apertura re-descargaba
+  // app.js entero (~139 KB gzip) aunque nada hubiera cambiado.
   event.respondWith(
     caches.match(request).then((cached) => {
-      const network = fetch(request)
-        .then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+      if (cached) return cached;
+      return fetch(request).then((response) => {
+        if (response && response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+        }
+        return response;
+      });
+    })
+  );
+});
           }
           return response;
         })
